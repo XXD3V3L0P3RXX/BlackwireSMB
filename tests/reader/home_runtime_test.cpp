@@ -115,7 +115,7 @@ static int bp_source_close(bp_source*){return 0;}
 #undef getpid
 static void reset(){
     claims=hashes=notifications=exits=logs=sleeps=opened=closed=admitted=claim_logs=getters=0;next_fd=3;tick=1000000u;claimed=changed=false;canceled.store(false);
-    std::memset(fd_kind,0,sizeof fd_kind);std::memset(fd_live,0,sizeof fd_live);home_start={};home_notice=nullptr;home_exit=nullptr;private_wait={};init_failure={};
+    std::memset(fd_kind,0,sizeof fd_kind);std::memset(fd_live,0,sizeof fd_live);home_start={};home_notice=nullptr;private_wait={};init_failure={};
     source=nullptr;status.store(0);metadata_ready.store(false);cache_owner.store(nullptr);
     struct bw_reader_selection selected{};std::strcpy(selected.source,"Fixture");std::strcpy(selected.title,"PPSA02325");
     std::memset(selected.binding_hex,'a',64);std::memset(selected.prepared_record_hex,'b',64);std::snprintf(selected.game,sizeof selected.game,"PPSA02325_%s",selected.binding_hex);
@@ -125,24 +125,25 @@ static void reset(){
 }
 int main(){
     for(scenario=0;scenario<LAST_SCENARIO;scenario++){
-        reset();cases++;bool result=bp_metadata_prepare();bool success=scenario==PLAY||scenario==PLAY_WAIT||scenario==HOME;
+        reset();cases++;bool result=bp_metadata_prepare();bool success=scenario==PLAY||scenario==PLAY_WAIT||scenario==HOME||scenario==NO_EXIT; /* _exit is no longer resolved */
         CHECK(result==success);CHECK(opened==closed);CHECK((admitted==1)==success);
         bool home=scenario!=PLAY&&scenario!=PLAY_WAIT&&scenario!=PARTIAL&&scenario!=PARTIAL_DENIED&&scenario!=WRONG_MODE&&scenario!=IO_ERROR;
         CHECK(home_start.active==home);CHECK(claims<=1);
         if(scenario==CLAIM_REFUSED){CHECK(init_failure.operation==19&&init_failure.error==0);CHECK(claim_logs==1&&getters==1&&errno==EIO);CHECK(!bp_metadata_prepare()&&claim_logs==1&&claims==1);}
         else CHECK(!claim_logs&&!getters);
-        if(success){CHECK(metadata_ready.load());CHECK(bp_metadata_prepare()&&claims==(scenario==HOME?1u:0u));}
+        if(success){CHECK(metadata_ready.load());CHECK(bp_metadata_prepare()&&claims==(scenario==HOME||scenario==NO_EXIT?1u:0u));}
         if(!home)CHECK(!claims&&!hashes&&!exits);
         if(scenario==PLAY_WAIT)CHECK(sleeps==2&&!home_start.active&&private_wait.started);
         if(scenario==HOME)CHECK(claims==1&&hashes==1&&sleeps==2&&home_start.inputs_released);
         if(scenario==NEVER_PUBLISHED)CHECK(tick==21000000u&&claims==1&&init_failure.operation==16);
         if(scenario==WRONG_RUN)CHECK(init_failure.operation==20&&!admitted);
         if(scenario==MAP_CHANGED)CHECK(init_failure.operation==9&&!admitted);
-        if(!success){CHECK(bp_home_startup_failure(0)==(home?-1:0));CHECK(exits==(home&&scenario!=NO_EXIT&&scenario!=INPUT_CLOSE_ERROR&&scenario!=NAMED_CLOSE_ERROR?1u:0u));}
+        if(!success){CHECK(bp_home_startup_failure(0)==(home?-1:0));CHECK(!exits);} /* a title may not issue SYS_exit itself (SIGSYS) */
     }
-    scenario=HOME;reset();cases++;home_start.active=true;home_start.inputs_released=true;home_notice=fake_notice;home_exit=fake_exit;
+    scenario=HOME;reset();cases++;home_start.active=true;home_start.inputs_released=true;home_notice=fake_notice;
     CHECK(bp_home_startup_failure(-1)==-1&&notifications==1&&!exits);
     home_start.inputs_released=false;CHECK(bp_home_startup_failure(0)==-1&&!exits);
+    home_start.inputs_released=true;CHECK(bp_home_startup_failure(0)==-1&&notifications==3&&!exits);
     for(scenario=P_PLAY;scenario<=P_CHANGED;scenario++){
         reset();cases++;bool result=bp_metadata_prepare();bool success=scenario==P_PLAY||scenario==P_HOME;
         CHECK(result==success&&opened==closed);CHECK(home_start.active==(scenario==P_HOME));CHECK(claims==(scenario==P_HOME?1u:0u));

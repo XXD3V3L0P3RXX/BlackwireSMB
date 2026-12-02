@@ -744,6 +744,31 @@ const moved=ui.setupBody(state,{server:'192.0.2.75',share:'Other',keep:true,user
 assert.strictEqual(moved.keepCredentials,false);assert.strictEqual(moved.smbPassword,'fixture');
 ''')
 
+    def test_native_setup_saves_every_pc_share_with_its_own_folder_list(self):
+        self.behavior('''
+const state={backend:'native',settings:{},setup:{editable:true,revision:9,hasSavedCredentials:true}};
+const body=ui.setupBody(state,{connections:[
+ {server:' 192.0.2.50 ',share:' Games ',user:'Blackwire',password:'fixture',keep:false,roots:['PS5','PS4','EXTRA','FOURTH','FIFTH']},
+ {server:'192.0.2.51',share:'Archive',user:'Blackwire',passwordSaved:true,keep:true,roots:[]}]});
+assert.strictEqual(body.revision,9);assert(!Object.hasOwn(body,'server'));
+assert.strictEqual(body.connections.length,2);
+assert.strictEqual(body.connections[0].server,'192.0.2.50');assert.strictEqual(body.connections[0].share,'Games');
+assert.strictEqual(body.connections[0].smbPassword,'fixture');assert.strictEqual(body.connections[0].keepCredentials,false);
+assert.deepStrictEqual(body.connections[0].roots,['PS5','PS4','EXTRA','FOURTH']);
+assert(body.connections[1].keepCredentials);assert(!Object.hasOwn(body.connections[1],'smbPassword'));
+assert.deepStrictEqual(body.connections[1].roots,[]);
+''')
+
+    def test_native_setup_refuses_an_empty_or_duplicated_pc_share_list(self):
+        self.behavior('''
+const state={backend:'native',settings:{},setup:{editable:true,revision:2,hasSavedCredentials:false}};
+assert.throws(()=>ui.setupBody(state,{connections:[]}),/at least one PC share/);
+assert.throws(()=>ui.setupBody(state,{connections:[{server:'192.0.2.50',share:'Games',user:'u',password:'p'},{server:'192.0.2.50',share:'games',user:'u',password:'p'}]}),/only be added once/);
+assert.throws(()=>ui.setupBody(state,{connections:[{server:'',share:'Games',user:'u',password:'p'}]}),/address and a shared folder/);
+assert.throws(()=>ui.setupBody(state,{connections:[{server:'192.0.2.50',share:'Games/PS5',user:'u',password:'p'}]}),/without a path/);
+assert.throws(()=>ui.setupBody(state,{connections:new Array(9).fill(0).map((_,i)=>({server:'h'+i,share:'s'+i,user:'u',password:'p'}))}),/at most eight/);
+''')
+
     def test_native_setup_waits_for_its_own_operation_terminal_state(self):
         self.behavior('''
 assert.strictEqual(ui.setupResult({operation:1,phase:'saved',busy:false},2),'pending');

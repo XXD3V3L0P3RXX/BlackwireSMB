@@ -439,6 +439,34 @@ done:
     if(source>=0&&pb_close(p,source,"reader_library_close_failed"))result=-1;
     return result;
 }
+/* Complete an existing private directory that an interrupted install left
+ * short. Only absent members of the exact selected set are created (O_EXCL);
+ * a present member is never rewritten here and an unknown name still refuses.
+ * pb_verify_set then qualifies the complete set exactly as for a new copy. */
+static int pb_repair_members(struct pb_operation *p){
+    p->stage="private-library-names";p->library=NULL;
+    if(pb_entries(p,p->folder,0))return -1;
+    const unsigned seen=p->scanned_mask;if(seen==31u)return 0; /* legacy five-file set */
+    if(pb_source_open(p))return -1;
+    const unsigned wanted=p->source_mask|1u,missing=wanted&~seen;
+    if(!missing||(seen&~wanted))return 0; /* nothing absent, or extras: pb_verify_set decides */
+    /* Every member that is present must already be exactly right; a damaged
+     * one is reported as such and nothing is added next to it. */
+    for(unsigned i=0;i<PB_MEMBERS;i++){
+        if(!(seen&(1u<<i)))continue;
+        uint8_t hash[32];size_t size=0;p->stage="private-library-open";p->library=pb_name(i);
+        int fd=v2_openat(p->folder,pb_name(i),O_RDONLY|O_NOFOLLOW|O_NONBLOCK,0);
+        if(fd<0)return pb_fail(p,"reader_library_open_failed",errno);
+        int bad=0;
+        if(i==0){size=bw_preload_embedded_image.size;memcpy(hash,bw_preload_embedded_image.sha256,32);}
+        else bad=pb_material(p,i,fd,&size,hash);
+        if(!bad)bad=pb_file(p,p->folder,pb_name(i),fd,size,hash,1);
+        if(pb_close(p,fd,"reader_library_close_failed"))bad=1;if(bad)return -1;
+    }
+    if(pb_paths(p)||pb_checkpoint(p))return -1;
+    for(unsigned i=0;i<PB_MEMBERS;i++)if((missing&(1u<<i))&&pb_copy(p,i))return -1;
+    return 0;
+}
 static int pb_install_checked(const struct bw_preload_bundle_request *r,struct bw_preload_bundle_result *diagnostic,int create,const struct bw_preload_bundle_control *control,const struct bw_preload_source_ampr *source_ampr,const struct bw_preload_companions *companions) {
     if(diagnostic)memset(diagnostic,0,sizeof *diagnostic);
     struct pb_operation p={.request=r,.control=control,.source_ampr=source_ampr,.companions=companions,.source_ampr_purpose=BW_SOURCE_AMPR_EXECUTION,.root=-1,.source=-1,.folder=-1,.diagnostic=diagnostic,.stage="request"};
@@ -470,6 +498,7 @@ static int pb_install_checked(const struct bw_preload_bundle_request *r,struct b
                 if(pb_copy(&p,0))goto done;
             }
         }
+        else if(create&&pb_repair_members(&p))goto done;
         if(pb_verify_set(&p,p.folder,1))goto done;
     }else {
         if(errno!=ENOENT){pb_fail(&p,"private_reader_directory_stat_failed",errno);goto done;}
@@ -583,6 +612,24 @@ static int pu_previous_match(uint64_t size,const uint8_t actual[32]){
     const struct pb_pin *known[]={&pu_previous,&pu_public07,&pu_public09,&pu_public10a,&pu_live10a,&pu_reference348,&pu_home7944,&pu_home_diag7c,&pu_standalone_preview1,&pu_compressed_dev2,&pu_compressed_dev3,&pu_compressed_dev5,&pu_two_sources_dev6,&pu_beta03_2};uint8_t expected[32];
     for(unsigned i=0;i<sizeof known/sizeof known[0];i++)
         if(size==known[i]->size&&!pb_hex(known[i]->hex,expected)&&!memcmp(actual,expected,32))return 1;
+    return 0;
+}
+/* A reader that an earlier build of this tree installed into an owned copy.
+ * Recognized by structure instead of a per-build pin: a fake-signed SELF as
+ * the builder emits it (magic 4f 15 3d 1d), or the plain SCE PRX ELF inside it
+ * (e_type 0xfe18), that carries the Blackwire reader's private input path.
+ * The FTP view of the file is the decrypted ELF, so a pin taken from an FTP
+ * readback never matches the bytes this resident reads. Only consulted inside an owned, receipt-bound game copy's private
+ * fakelib2, and the replacement still runs through the journaled intent/backup
+ * upgrade below, so nothing outside our own directory is ever replaced. */
+static int pu_own_reader(const uint8_t *body,size_t size){
+    static const char marker[]="/app0/fakelib2/blackwire-reader.selection";
+    const size_t m=sizeof marker-1;
+    if(!body||size<64||size>4u*1024u*1024u)return 0;
+    const int self=!memcmp(body,"\x4f\x15\x3d\x1d",4);
+    const int prx=!memcmp(body,"\177ELF",4)&&body[4]==2&&body[5]==1&&body[16]==0x18&&body[17]==0xfe;
+    if(!self&&!prx)return 0;
+    for(size_t i=0;i+m<=size;i++)if(body[i]=='/'&&!memcmp(body+i,marker,m))return 1;
     return 0;
 }
 #define PU_WORKSPACE ".blackwire-reader-upgrade"
@@ -715,7 +762,7 @@ static int pb_upgrade_checked(const struct bw_preload_bundle_upgrade_request *q,
     struct pu_operation u={.state=-1,.receipt=-1,.work=-1,.reader=-1};
     u.p=(struct pb_operation){.source_ampr=source_ampr,.companions=companions,.source_ampr_purpose=BW_SOURCE_AMPR_EXECUTION,.root=-1,.source=-1,.folder=-1,.diagnostic=d,.stage="reader-upgrade-request"};
     for(unsigned i=0;i<PU_FILES;i++)u.files[i]=-1;
-    uint8_t record[384],actual[32],previous[32],intent[1024];int result=-1,locked=0;
+    uint8_t record[384],actual[32],previous[32],intent[1024],*body=NULL;int result=-1,locked=0;
     if(!q||!q->bundle.root||!q->bundle.current||!q->data_root||!pu_component(q->game)||
        !pu_nonce(q->prepared_run)||!pu_nonce(q->launch_run)||!q->prepared_record_sha256)return pb_fail(&u.p,"invalid_reader_upgrade_request",0);
     int n=snprintf(u.root_path,sizeof u.root_path,"%s/games/%s",q->data_root,q->game);
@@ -760,14 +807,26 @@ static int pb_upgrade_checked(const struct bw_preload_bundle_upgrade_request *q,
             if(pb_copy(&u.p,0)||pb_verify_set(&u.p,u.p.folder,1)||pu_guard(&u))goto done;result=0;goto done;
         }
     }
+    if(!companions&&cp_fstatat(u.p.folder,"libSceAmpr.sprx",&named,AT_SYMLINK_NOFOLLOW)){
+        if(errno!=ENOENT){pb_fail(&u.p,"private_reader_stat_failed",errno);goto done;}
+        /* An interrupted earlier install can leave the private directory
+         * without its reader. The checked install creates only the absent
+         * members of the exact selected set and then verifies the whole set. */
+        struct bw_preload_bundle_result local={0};struct bw_preload_bundle_result *reported=d?d:&local;
+        result=pb_install_checked(&u.request,reported,1,control,source_ampr,companions);
+        if(reported->mutation_started)u.p.changed=1;
+        if(reported->release_unknown)u.p.release_unknown=1;
+        goto done;
+    }
     if(pb_profile(&u.p))goto done;
     u.reader=v2_openat(u.p.folder,"libSceAmpr.sprx",O_RDONLY|O_NOFOLLOW|O_NONBLOCK,0);
     if(u.reader<0){pb_fail(&u.p,"reader_upgrade_reader_open_failed",errno);goto done;}
-    if(pu_digest(&u,u.p.folder,"libSceAmpr.sprx",u.reader,0755,(size_t)-1,actual,&u.reader_id,NULL))goto done;
+    body=malloc(4u*1024u*1024u);if(!body){pb_fail(&u.p,"reader_upgrade_memory_limit",errno);goto done;}
+    if(pu_digest(&u,u.p.folder,"libSceAmpr.sprx",u.reader,0755,(size_t)-1,actual,&u.reader_id,body))goto done;
     if((uint64_t)u.reader_id.st_size==bw_preload_embedded_image.size&&!memcmp(actual,bw_preload_embedded_image.sha256,32)){
         result=pb_verify_set(&u.p,u.p.folder,1)||pb_verify_set(&u.p,u.p.source,0)||pu_guard(&u)?-1:0;goto done;
     }
-    if(!pu_previous_match((uint64_t)u.reader_id.st_size,actual)){
+    if(!pu_previous_match((uint64_t)u.reader_id.st_size,actual)&&!pu_own_reader(body,(size_t)u.reader_id.st_size)){
         pb_fail(&u.p,"reader_upgrade_predecessor_unknown",0);goto done;}
     memcpy(previous,actual,32);
     if(pu_other_members(&u)||pu_guard(&u))goto done;
@@ -815,6 +874,7 @@ static int pb_upgrade_checked(const struct bw_preload_bundle_upgrade_request *q,
     u.removed=1;if(fsync(u.state)||pu_guard(&u)){pb_fail(&u.p,"reader_upgrade_final_state_unconfirmed",errno);goto done;}
     result=0;
 done:
+    free(body);
     for(unsigned i=0;i<PU_FILES;i++)if(pu_close(&u,&u.files[i]))result=-1;
     int *owned[]={&u.reader,&u.receipt,&u.work,&u.state,&u.p.folder,&u.p.source,&u.p.root};
     for(unsigned i=0;i<sizeof owned/sizeof owned[0];i++)if(pu_close(&u,owned[i]))result=-1;

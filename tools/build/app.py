@@ -10,6 +10,9 @@ from common import pin, save, source_flags
 
 
 STARTUP_TRACE_FLAGS = ("-DBW_STARTUP_TRACE=1", "-DBW_STARTUP_TRACE_STDOUT_ONLY=1")
+# Reported by /health. Overridable so a locally modified build can be told apart
+# from the published artifact that carries the same base label.
+RESIDENT_BUILD_ID = "blackwire-v0.3.0-beta.3"
 STARTUP_TRACE_MARKERS = (b"BW core-isolation-01 pid=", b"main.enter", b"net.init.before",
                          b"net.init.after", b"listen.before", b"backend.create.before",
                          b"resident.create.before", b"refresh.before", b"accept.loop")
@@ -239,7 +242,7 @@ def build(root, out, sdk, dependency, image, runner, jobs=2, host_tests=False, a
         if "-c" in argv and diagnostic:
             argv.insert(1, "-DBW_SEND_DIAGNOSTIC=1")
         if row["label"] == "compile-00":
-            argv.insert(1, '-DBW_RESIDENT_BUILD_ID="blackwire-v0.3.0-beta.3"')
+            argv.insert(1, '-DBW_RESIDENT_BUILD_ID="' + RESIDENT_BUILD_ID + '"')
             argv[1:1] = selected_trace_flags
             main_argv = list(argv)
         if row is link:

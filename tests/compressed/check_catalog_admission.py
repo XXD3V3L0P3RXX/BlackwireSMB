@@ -13,7 +13,7 @@ OUT=parser.parse_args().output.resolve()
 if not OUT.is_relative_to(ROOT/'build') or OUT.exists():raise ValueError('Use a fresh output below build/')
 OUT.mkdir(parents=True)
 work=tempfile.TemporaryDirectory(prefix='blackwire-catalog-admission-');FIXTURES=Path(work.name)
-names=['library/source_catalog.c','library/source_param.c','library/source_plan.c','library/compressed_data.c','library/source_profile.c','library/source_binding.c','streamreader/manifest.c','streamreader/container_source.c','streamreader/container_manifest.c','streamreader/container_smb.c','streamreader/pfs_source.c','streamreader/pfsc_range.c','streamreader/pfsc_inflate.c']
+names=['library/source_catalog.c','library/source_param.c','library/source_plan.c','library/compressed_data.c','library/source_profile.c','library/source_binding.c','streamreader/manifest.c','streamreader/share_config.c','streamreader/container_source.c','streamreader/container_manifest.c','streamreader/container_smb.c','streamreader/pfs_source.c','streamreader/pfsc_range.c','streamreader/pfsc_inflate.c']
 inputs=[ROOT/'src/blackwire'/n for n in names]+[HERE/'catalog_admission_test.c']
 tracked=inputs+[Path(__file__),HERE/'fixtures.py',HERE/'fixtures_exfat.py',HERE/'namespace_limit_test.c',ROOT/'src/blackwire/library/source_catalog.h',ROOT/'src/blackwire/library/compressed_data.h']
 # Include transitive source headers and miniz's included implementation unit,

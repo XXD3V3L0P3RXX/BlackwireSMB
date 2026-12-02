@@ -30,6 +30,11 @@ int bw_source_catalog_scan(struct bw_source_smb *s,struct bw_source_catalog *out
     if(mode==ARTWORK){out->count=out->capacity=1;out->items=calloc(1,sizeof *out->items);C(out->items);out->items[0].state=BW_CATALOG_CONTAINER_READY;}
     if(mode==INVALID_CATALOG)out->error="catalog_validation_failed";return 0;
 }
+/* scan() binds catalog items only through ops.inspect, which these fixtures leave unset. */
+int bw_provider_binding_init(struct bw_provider_binding *out,const struct bw_share_config *share,const char *source,const char *title,enum bw_provider_kind kind){(void)out;(void)share;(void)source;(void)title;(void)kind;abort();}
+enum bw_provider_kind bw_source_catalog_kind(const struct bw_catalog_item *item){(void)item;abort();}
+/* No folders are configured in these fixtures: the rooted scan is the share scan. */
+int bw_source_catalog_scan_roots(struct bw_source_smb *s,struct bw_source_catalog *out,const char *const *roots,unsigned count){C(!roots&&!count);return bw_source_catalog_scan(s,out);}
 int bw_source_catalog_container_cover(struct bw_source_smb *s,const struct bw_catalog_item *i,size_t max,void **bytes,size_t *size){
     (void)i;(void)max;(void)bytes;(void)size;C(mode==ARTWORK);s->error="catalog_image_cover_generation_or_io_failed";return -1;
 }
@@ -75,17 +80,25 @@ int bw_source_smb_file_info(struct bw_source_smb *s,const char *path,struct bw_s
 int bw_source_smb_small_file(struct bw_source_smb *s,const char *path,size_t max,void **bytes,size_t *size,struct bw_source_info *info){(void)s;(void)path;(void)max;(void)bytes;(void)size;(void)info;abort();}
 #endif
 int bw_native_setup_generation_equal(const struct bw_setup_generation *a,const struct bw_setup_generation *b){return !memcmp(a,b,sizeof *a);}
-static int removal_cache(struct bw_native_backend *p,struct bw_native_library *l,const struct bw_share_config *c){(void)p;(void)l;(void)c;return late_failure?-1:0;}
+static int removal_cache(struct bw_native_backend *p,struct bw_native_library *l,const struct bw_share_set *c){(void)p;(void)l;(void)c;return late_failure?-1:0;}
 static int fixture_idle(void *p){C(p);return idle_failure;}
 static int fixture_read(void *p,struct bw_share_config *c,struct bw_setup_generation *g){C(p);*c=saved_config;memset(g,0,sizeof *g);g->present=1;return BW_SETUP_VALID;}
 static int fixture_save(void *p,const struct bw_share_config *c,const struct bw_setup_generation *g,const char *nonce,int (*guard)(void *),void *opaque,struct bw_setup_saved *saved){
     C(p&&g&&nonce&&guard&&!guard(opaque));saves++;saved_config=*c;saved->published=saved->verified=1;return BW_SETUP_SAVE_OK;
 }
+/* The backend works on connection sets; the fixture keeps the historical
+ * primary/secondary record so the assertions below stay byte-exact. */
+static int fixture_read_set(void *p,struct bw_share_set *s,struct bw_setup_generation *g){int status=fixture_read(p,&saved_config,g);struct bw_share_config c=saved_config;C(set_from_config(s,&c));return status;}
+static int fixture_save_set(void *p,const struct bw_share_set *s,const struct bw_setup_generation *g,const char *nonce,int (*guard)(void *),void *opaque,struct bw_setup_saved *saved){
+    C(s&&s->count>=1&&s->count<=2);struct bw_share_config c=s->conn[0];
+    if(s->count==2){memcpy(c.share2,s->conn[1].share,sizeof c.share2);memcpy(c.roots2,s->conn[1].roots,sizeof c.roots2);c.root2_count=s->conn[1].root_count;}
+    return fixture_save(p,&c,g,nonce,guard,opaque,saved);
+}
 static struct bw_share_config config(void){struct bw_share_config c={0};strcpy(c.server,"192.0.2.10");strcpy(c.share,"Compressed");strcpy(c.share2,"PS5Games");strcpy(c.user,"project-fixture");strcpy(c.password,"PRIVATE-FIXTURE-SECRET");return c;}
 static void init(struct bw_native_backend *p,int m){
     memset(p,0,sizeof *p);C(!pthread_mutex_init(&p->lock,NULL));mode=m;connects=destroys=saves=0;idle_failure=late_failure=0;memset(seen,0,sizeof seen);saved_config=config();strcpy(saved_config.share,"OldLibrary");
-    p->settings_enabled=p->active=1;p->settings_known=1;p->settings_status=BW_SETUP_VALID;p->setup_operation=1;p->worker_kind=WORK_SETUP;p->setup_phase=SETUP_CHECKING;p->pending.config=config();
-    p->ops.discover=discover;p->ops.idle=fixture_idle;p->ops.read_settings=fixture_read;p->ops.save_settings=fixture_save;p->opaque=p;
+    p->settings_enabled=p->active=1;p->settings_known=1;p->settings_status=BW_SETUP_VALID;p->setup_operation=1;p->worker_kind=WORK_SETUP;p->setup_phase=SETUP_CHECKING;{struct bw_share_config c=config();C(set_from_config(&p->pending.set,&c));}
+    p->ops.discover_set=discover;p->ops.idle=fixture_idle;p->ops.read_settings=fixture_read;p->ops.save_settings=fixture_save;p->ops.read_set=fixture_read_set;p->ops.save_set=fixture_save_set;p->opaque=p;
 }
 static void done(struct bw_native_backend *p){bw_native_library_destroy(&p->library);C(!pthread_mutex_destroy(&p->lock));}
 static char *failure_json(struct bw_native_backend *p){struct bw_json j={.maximum=4096};setup_failure_json(&j,p);C(!j.bad&&j.bytes);C(!strstr(j.bytes,"PRIVATE-FIXTURE-SECRET")&&!strstr(j.bytes,"project-fixture"));return j.bytes;}
@@ -94,7 +107,11 @@ static void failed_case(int m,const char *share,const char *stage,const char *me
     C(!p.active&&p.phase==BACKEND_FAILED&&p.setup_phase==SETUP_FAILED&&p.setup_error==SETUP_CONNECTION_ERROR&&!saves);
     C(!strcmp(saved_config.share,"OldLibrary"));C(!strcmp(p.check_failure.share,share)&&!strcmp(p.check_failure.stage,stage));
     C(strstr(setup_message(&p),share)&&strstr(setup_message(&p),message)&&strstr(setup_message(&p),"Saved settings were not replaced."));
-    C(!strstr(setup_message(&p),"PRIVATE-FIXTURE-SECRET")&&!strstr(setup_message(&p),"project-fixture"));char *j=failure_json(&p);C(strstr(j,"\"settingsSaved\":false"));puts(j);free(j);C(destroys==connects);done(&p);
+    C(!strstr(setup_message(&p),"PRIVATE-FIXTURE-SECRET")&&!strstr(setup_message(&p),"project-fixture"));char *j=failure_json(&p);C(strstr(j,"\"settingsSaved\":false"));puts(j);free(j);C(destroys==connects);
+    /* The status sheet marks exactly the connection that failed. */
+    const unsigned failed=!strcmp(share,"PS5Games (whole share)")?1u:0u;
+    for(unsigned i=0;i<2;i++)C(p.connection[i].state==(i==failed?2:0));
+    done(&p);
 }
 int main(void){
 #ifdef BW_SETTINGS_ACTUAL_CATALOG
@@ -103,7 +120,7 @@ int main(void){
         cases++;struct bw_native_backend p;init(&p,modes[k]);struct bw_share_config before=saved_config;scan(&p);
         C(!p.active&&p.phase==BACKEND_FAILED&&p.setup_phase==SETUP_FAILED&&p.setup_error==SETUP_CONNECTION_ERROR&&!saves);
         C(!memcmp(&before,&saved_config,sizeof before)&&connects==2&&destroys==connects);
-        C(!strcmp(p.check_failure.share,"PS5Games")&&!strcmp(p.check_failure.stage,"catalog")&&
+        C(!strcmp(p.check_failure.share,"PS5Games (whole share)")&&!strcmp(p.check_failure.stage,"catalog")&&
           !strcmp(p.check_failure.source,"Neutral game.ffpfsc")&&!strcmp(p.check_failure.source_stage,"container_open"));
         C(p.check_failure.nt_status==0&&strstr(p.check_message,"Saved settings were not replaced."));
         if(modes[k]==FILE_DENIED||modes[k]==FILE_NOT_PERMITTED){
@@ -126,17 +143,19 @@ int main(void){
     C(strstr(fresh.check_message,"Saved settings were not replaced."));done(&fresh);
     fprintf(stderr,"{\"passed\":true,\"cases\":%u,\"checks\":%u,\"actualCatalogDiscoveryAndSetupWorker\":true,\"normalDiagnosticsOff\":true,\"priorSettingsBytePreserved\":true,\"smbTransportMocked\":true,\"consoleContacted\":false}\n",cases,checks);return 0;
 #else
-    failed_case(MISSING_PRIMARY,"Compressed","smb-connect","shared folder was not found");
-    failed_case(MISSING_SECONDARY,"PS5Games","smb-connect","shared folder was not found");C(connects==2&&!strcmp(seen[0],"Compressed")&&!strcmp(seen[1],"PS5Games"));
-    failed_case(AUTH_DENIED,"Compressed","smb-connect","sign-in was refused");
-    failed_case(TIMEOUT_CATALOG,"Compressed","catalog","scan timed out");
-    failed_case(CHANGED_CATALOG,"Compressed","catalog","could not be read consistently");
-    failed_case(ARTWORK,"Compressed","artwork","could not be read consistently");
+    /* A failure names the connection as the status sheet shows it: share plus
+     * selected folders, or "(whole share)" when no folder is selected. */
+    failed_case(MISSING_PRIMARY,"Compressed (whole share)","smb-connect","shared folder was not found");
+    failed_case(MISSING_SECONDARY,"PS5Games (whole share)","smb-connect","shared folder was not found");C(connects==2&&!strcmp(seen[0],"Compressed")&&!strcmp(seen[1],"PS5Games"));
+    failed_case(AUTH_DENIED,"Compressed (whole share)","smb-connect","sign-in was refused");
+    failed_case(TIMEOUT_CATALOG,"Compressed (whole share)","catalog","scan timed out");
+    failed_case(CHANGED_CATALOG,"Compressed (whole share)","catalog","could not be read consistently");
+    failed_case(ARTWORK,"Compressed (whole share)","artwork","could not be read consistently");
     failed_case(INVALID_CATALOG,"Compressed","catalog","catalog could not be read");
     cases++;struct bw_native_backend p;init(&p,OK);strcpy(p.check_message,"previous failure");strcpy(p.check_failure.share,"DeletedTestShare");strcpy(p.check_failure.stage,"smb-connect");scan(&p);
     C(p.phase==BACKEND_READY&&p.setup_phase==SETUP_SAVED&&saves==1&&connects==2&&!strcmp(saved_config.share,"Compressed")&&!strcmp(saved_config.share2,"PS5Games")&&!*p.check_message&&!*p.check_failure.stage);
     char *j=failure_json(&p);C(!strcmp(j,"null"));free(j);done(&p);
-    cases++;init(&p,OK);p.pending.unchanged=1;saved_config=p.pending.config;p.pending.expected.present=1;scan(&p);C(p.phase==BACKEND_READY&&p.setup_checked_only&&!saves);done(&p);
+    cases++;init(&p,OK);p.pending.unchanged=1;saved_config=config();p.pending.expected.present=1;scan(&p);C(p.phase==BACKEND_READY&&p.setup_checked_only&&!saves);done(&p);
     cases++;init(&p,OK);idle_failure=1;scan(&p);C(p.setup_error==SETUP_IDLE_ERROR&&!connects&&!saves&&!strstr(setup_message(&p),"connection failed"));done(&p);
     cases++;init(&p,OK);late_failure=1;scan(&p);C(saves==1&&p.setup_error==SETUP_CONNECTION_ERROR&&strstr(setup_message(&p),"settings were saved")&&!strstr(setup_message(&p),"not replaced"));done(&p);
     cases++;init(&p,OK);struct bw_native_check_failure f={0};check_failure(&f,"Sp\xC3\xA9""cial\"Share","catalog",-1,0,"private-password=PRIVATE-FIXTURE-SECRET","source_scan_expired");check_failure_message(&p,&f,0);p.active=0;p.phase=BACKEND_FAILED;

@@ -70,14 +70,25 @@ struct bw_native_backend {
     unsigned char home_ready[BW_CATALOG_MAX_ITEMS]; /*0 unknown,1 qualified,2 known setup failure*/
     char home_setup_game[75],home_setup_reason[768];
 #endif
-    char server[128],share[128],share2[128],user[128];unsigned password_saved;struct bw_native_backend_ops ops;void *opaque;
+    char server[128],share[128],share2[128],user[128];unsigned password_saved;
+    char roots[BW_SHARE_MAX_ROOTS][BW_SHARE_ROOT_MAX],roots2[BW_SHARE_MAX_ROOTS][BW_SHARE_ROOT_MAX];
+    unsigned root_count,root2_count;
+    /* Every configured PC share, credentials cleared. conn[0] mirrors the
+     * historical single-connection fields above so existing status consumers
+     * keep working while the sheet addresses connections by index. */
+    struct bw_share_set settings_set;
+    unsigned password_mask; /* bit per connection whose password is stored */
+    /* Per-connection outcome of the last discovery pass; published as status.
+     * 0 = not attempted, 1 = connected and read, 2 = failed with reason. */
+    struct {int state;char reason[129];uint32_t nt_status;} connection[BW_SHARE_MAX_CONNECTIONS];
+    struct bw_native_backend_ops ops;void *opaque;
     struct bw_native_library library;struct bw_native_jobs *jobs;
     int (*settings_idle)(void *,uint32_t);void *settings_idle_owner;
     int (*preparation_idle)(void *,const char[33],const char[33],enum bw_prepare_guard_point);void *preparation_idle_owner;
     int settings_enabled,settings_known,settings_status,setup_phase,setup_error,setup_blocked,setup_checked_only;
     uint32_t settings_revision,setup_operation;char setup_token[33];struct bw_setup_generation settings_generation;
     struct bw_native_check_failure check_failure;char check_message[2048];unsigned check_settings_saved;
-    struct {struct bw_share_config config;struct bw_setup_generation expected;char nonce[33];int unchanged;} pending;
+    struct {struct bw_share_set set;struct bw_setup_generation expected;char nonce[33];int unchanged;} pending;
     struct {struct bw_share_config config;struct bw_setup_generation expected;struct bw_native_prepare_selection selection;struct bw_native_job_token token;size_t item;char authority[33];
         struct bw_native_prepared retained;unsigned setup_only;} sending;
     int preparation_blocked,preparation_changed;
@@ -121,7 +132,7 @@ static int default_restore(void *,const struct bw_native_removal_selection *,int
 static int default_remove_startup(void *,const struct bw_native_removal_selection *,int (*)(void *),void *,void (*)(void *,const struct bw_game_uninstall_progress *),void *,struct bw_game_uninstall_result *);
 static void removal_state_json(struct bw_json *,const struct bw_native_backend *);
 static int removed_at(const struct bw_native_backend *p,size_t i){return p->library.removal&&i<p->library.catalog.count&&p->library.removal[i].removed;}
-static int removal_cache(struct bw_native_backend *,struct bw_native_library *,const struct bw_share_config *);
+static int removal_cache(struct bw_native_backend *,struct bw_native_library *,const struct bw_share_set *);
 static int revalidation_known(const struct bw_native_backend *p,const char *game){
     for(size_t i=0;i<p->revalidation_count;i++)if(!strcmp(p->revalidation[i].game,game))return 1;
     return 0;
@@ -180,9 +191,70 @@ static int read_settings(void *opaque,struct bw_share_config *config,struct bw_s
 static int save_settings(void *opaque,const struct bw_share_config *config,const struct bw_setup_generation *generation,const char *nonce,int (*idle)(void *),void *guard,struct bw_setup_saved *saved){
     (void)opaque;return bw_native_setup_store(backend_data_root,config,generation,nonce,idle,guard,saved);
 }
+static int load_set(void *opaque,struct bw_share_set *set){(void)opaque;return set?bw_share_set_load(set):-1;}
+static int set_read(void *opaque,struct bw_share_set *set,struct bw_setup_generation *generation){
+    (void)opaque;return bw_native_setup_set_read(backend_data_root,set,generation);
+}
+static int set_store(void *opaque,const struct bw_share_set *set,const struct bw_setup_generation *generation,const char *nonce,int (*idle)(void *),void *guard,struct bw_setup_saved *saved){
+    (void)opaque;return bw_native_setup_set_store(backend_data_root,set,generation,nonce,idle,guard,saved);
+}
+/* Widen one configured connection into a set, migrating a legacy share2 into a
+ * connection of its own exactly like bw_share_set_parse does for a saved file. */
+static int set_from_config(struct bw_share_set *set,const struct bw_share_config *config){
+    bw_share_set_clear(set);if(!config)return 0;
+    set->conn[0]=*config;set->count=1;
+    if(*config->share2){
+        set->conn[1]=*config;
+        memcpy(set->conn[1].share,config->share2,sizeof set->conn[1].share);
+        memset(set->conn[1].share2,0,sizeof set->conn[1].share2);
+        memcpy(set->conn[1].roots,config->roots2,sizeof set->conn[1].roots);
+        set->conn[1].root_count=config->root2_count;
+        memset(set->conn[1].roots2,0,sizeof set->conn[1].roots2);set->conn[1].root2_count=0;
+        set->count=2;
+    }
+    memset(set->conn[0].share2,0,sizeof set->conn[0].share2);
+    memset(set->conn[0].roots2,0,sizeof set->conn[0].roots2);set->conn[0].root2_count=0;
+    return 1;
+}
+/* Read, load and store through the set form when it is available, so an
+ * injected one-connection host-test operation keeps its exact behaviour. */
+static int settings_set_read(struct bw_native_backend *p,struct bw_share_set *set,struct bw_setup_generation *generation){
+    if(p->ops.read_set)return p->ops.read_set(p->opaque,set,generation);
+    bw_share_set_clear(set);struct bw_share_config config={0};
+    int status=p->ops.read_settings(p->opaque,&config,generation);
+    if(status==BW_SETUP_VALID&&!set_from_config(set,&config))status=BW_SETUP_INVALID;
+    bw_share_clear(&config);return status;
+}
+static int settings_set_load(struct bw_native_backend *p,struct bw_share_set *set){
+    if(p->ops.load_set)return p->ops.load_set(p->opaque,set);
+    bw_share_set_clear(set);struct bw_share_config config={0};
+    int status=p->ops.load(p->opaque,&config);
+    int result=status||!set_from_config(set,&config)?-1:0;
+    bw_share_clear(&config);return result;
+}
+static int settings_set_store(struct bw_native_backend *p,const struct bw_share_set *set,const struct bw_setup_generation *generation,const char *nonce,int (*idle)(void *),void *guard,struct bw_setup_saved *saved){
+    if(p->ops.save_set)return p->ops.save_set(p->opaque,set,generation,nonce,idle,guard,saved);
+    /* A host-test store writes one connection; refusing a wider set is safer
+     * than silently dropping the rest. */
+    if(!set||set->count!=1)return BW_SETUP_SAVE_UNSAFE;
+    return p->ops.save_settings(p->opaque,&set->conn[0],generation,nonce,idle,guard,saved);
+}
+/* Bind one catalog row to the connection that produced it. */
+static int set_binding(struct bw_provider_binding *out,const struct bw_share_set *set,const struct bw_catalog_item *item){
+    struct bw_share_config connection={0};int result=-1;
+    if(!out||!set||!item){return -1;}
+    if(!bw_share_set_select(&connection,set,item->source_share)&&
+       !bw_provider_binding_init(out,&connection,item->source,item->title_id,bw_source_catalog_kind(item)))result=0;
+    bw_share_clear(&connection);return result;
+}
 static int nonce(void *opaque,char out[33]){(void)opaque;return bw_native_setup_nonce(out);}
 static int nonce_valid(const char value[33]){if(strnlen(value,33)!=32)return 0;unsigned nonzero=0;for(unsigned i=0;i<32;i++){if(!strchr("0123456789abcdef",value[i]))return 0;nonzero|=value[i]!='0';}return nonzero!=0;}
-static int valid_config(const struct bw_share_config *p){return bw_native_setup_config_valid(p);}
+/* Selected-folder lists are public, nonsecret settings state. */
+static void roots_json(struct bw_json *json,const char (*roots)[BW_SHARE_ROOT_MAX],unsigned count){
+    bw_json_text(json,"[");
+    for(unsigned i=0;i<count&&i<BW_SHARE_MAX_ROOTS;i++){if(i)bw_json_text(json,",");bw_json_string(json,roots[i]);}
+    bw_json_text(json,"]");
+}
 static int inspected(void *opaque,const struct bw_provider_binding *binding,struct bw_native_prepared *out){(void)opaque;return bw_native_prepared_inspect(backend_data_root,binding,out);}
 static int metadata_matches(const struct bw_source_info *a,const struct bw_source_info *b){
     return a&&b&&a->size==b->size&&a->inode==b->inode&&a->mtime_ticks/10==b->mtime_ticks/10&&a->ctime_ticks/10==b->ctime_ticks/10&&a->attributes==b->attributes;
@@ -650,21 +722,48 @@ done:;
 }
 static int close_game(void *opaque,const char *run){(void)opaque;return bw_native_reader_close(run);}
 #endif
-static int config_equal(const struct bw_share_config *a,const struct bw_share_config *b){return !strcmp(a->server,b->server)&&!strcmp(a->share,b->share)&&!strcmp(a->share2,b->share2)&&!strcmp(a->user,b->user)&&!strcmp(a->password,b->password);}
-static void settings_adopt(struct bw_native_backend *p,int status,const struct bw_share_config *config,const struct bw_setup_generation *generation,int mark_stale){
+static int roots_equal(const struct bw_share_config *a,const struct bw_share_config *b){
+    if(a->root_count!=b->root_count||a->root2_count!=b->root2_count)return 0;
+    for(unsigned i=0;i<a->root_count;i++)if(strcmp(a->roots[i],b->roots[i]))return 0;
+    for(unsigned i=0;i<a->root2_count;i++)if(strcmp(a->roots2[i],b->roots2[i]))return 0;
+    return 1;
+}
+static int connection_equal(const struct bw_share_config *a,const struct bw_share_config *b){return !strcmp(a->server,b->server)&&!strcmp(a->share,b->share)&&!strcmp(a->user,b->user)&&!strcmp(a->password,b->password)&&roots_equal(a,b);}
+/* Connections are compared in configured order: the sheet saves the whole list
+ * it displayed, so a reordering is a real change and must re-scan. */
+static int set_equal(const struct bw_share_set *a,const struct bw_share_set *b){
+    if(!a||!b||a->count!=b->count||a->count>BW_SHARE_MAX_CONNECTIONS)return 0;
+    for(unsigned i=0;i<a->count;i++)if(!connection_equal(&a->conn[i],&b->conn[i]))return 0;
+    return 1;
+}
+static void settings_adopt(struct bw_native_backend *p,int status,const struct bw_share_set *set,const struct bw_setup_generation *generation,int mark_stale){
     int changed=p->settings_known&&(p->settings_status!=status||!bw_native_setup_generation_equal(&p->settings_generation,generation));
     if(!p->settings_known)p->settings_revision=1;else if(changed){if(p->settings_revision<UINT32_MAX)p->settings_revision++;else p->settings_enabled=0;}
     p->settings_known=1;p->settings_status=status;p->settings_generation=*generation;
-    if(status==BW_SETUP_VALID){memcpy(p->server,config->server,sizeof p->server);memcpy(p->share,config->share,sizeof p->share);
-        memcpy(p->share2,config->share2,sizeof p->share2);
-        memcpy(p->user,config->user,sizeof p->user);p->password_saved=config->password[0]!=0;}
-    else{memset(p->server,0,sizeof p->server);memset(p->share,0,sizeof p->share);memset(p->share2,0,sizeof p->share2);memset(p->user,0,sizeof p->user);p->password_saved=0;}
+    bw_share_set_clear(&p->settings_set);p->password_mask=0;
+    if(status==BW_SETUP_VALID&&set&&set->count&&set->count<=BW_SHARE_MAX_CONNECTIONS){
+        /* Public state keeps the connection list but never the credentials. */
+        for(unsigned i=0;i<set->count;i++){
+            p->settings_set.conn[i]=set->conn[i];
+            if(set->conn[i].password[0])p->password_mask|=1u<<i;
+            memset(p->settings_set.conn[i].password,0,sizeof p->settings_set.conn[i].password);
+        }
+        p->settings_set.count=set->count;
+        /* The historical single-connection fields mirror connection one. */
+        memcpy(p->server,set->conn[0].server,sizeof p->server);memcpy(p->share,set->conn[0].share,sizeof p->share);
+        memset(p->share2,0,sizeof p->share2);
+        memcpy(p->roots,set->conn[0].roots,sizeof p->roots);memset(p->roots2,0,sizeof p->roots2);
+        p->root_count=set->conn[0].root_count;p->root2_count=0;
+        memcpy(p->user,set->conn[0].user,sizeof p->user);p->password_saved=set->conn[0].password[0]!=0;
+    }
+    else{memset(p->server,0,sizeof p->server);memset(p->share,0,sizeof p->share);memset(p->share2,0,sizeof p->share2);memset(p->user,0,sizeof p->user);p->password_saved=0;
+        memset(p->roots,0,sizeof p->roots);memset(p->roots2,0,sizeof p->roots2);p->root_count=0;p->root2_count=0;}
     if(changed&&mark_stale&&p->generation){p->phase=BACKEND_CONFIG_CHANGED;p->stale=p->library.catalog.count>0;}
 }
 static void settings_sync(struct bw_native_backend *p){
     /* Caller owns the controller mutex; no slow network operations here. */
-    if(!p->settings_enabled||p->active)return;struct bw_share_config config={0};struct bw_setup_generation generation={0};
-    int status=p->ops.read_settings(p->opaque,&config,&generation);settings_adopt(p,status,&config,&generation,1);bw_share_clear(&config);
+    if(!p->settings_enabled||p->active)return;struct bw_share_set set={0};struct bw_setup_generation generation={0};
+    int status=settings_set_read(p,&set,&generation);settings_adopt(p,status,&set,&generation,1);bw_share_set_clear(&set);
 }
 void bw_native_library_destroy(struct bw_native_library *p){
     if(!p)return;if(p->covers)for(size_t i=0;i<p->cover_count&&i<BW_CATALOG_MAX_ITEMS;i++)free(p->covers[i].bytes);
@@ -681,13 +780,11 @@ static int catalog_order(const struct bw_catalog_item *a,const struct bw_catalog
     int order=source_compare(a->source,b->source);return order?order:source_compare(a->source_share,b->source_share);
 }
 static size_t catalog_selected(const struct bw_native_backend *p,const struct bw_native_send_request *request){
-    struct bw_share_config config={0};memcpy(config.server,p->server,sizeof config.server);
-    memcpy(config.share,p->share,sizeof config.share);memcpy(config.share2,p->share2,sizeof config.share2);
     size_t found=p->library.catalog.count;unsigned matches=0;
     for(size_t i=0;i<p->library.catalog.count;i++){
         const struct bw_catalog_item *item=p->library.catalog.items+i;struct bw_provider_binding binding={0};
         if(strcmp(item->source,request->source))continue;
-        if(*request->source_binding&&(bw_source_catalog_binding(&binding,&config,item)||strcmp(binding.binding.game,request->source_binding)))continue;
+        if(*request->source_binding&&(set_binding(&binding,&p->settings_set,item)||strcmp(binding.binding.game,request->source_binding)))continue;
         found=i;matches++;
     }
     return matches==1?found:p->library.catalog.count;
@@ -778,6 +875,7 @@ static void check_failure_message(struct bw_native_backend *p,const struct bw_na
               !strcmp(failure->source_operation,"generation_stat")||!strcmp(failure->source_operation,"pread"))&&
              (failure->transport_result==-EACCES||failure->transport_result==-EPERM))
         what="The share connected, but read access to a game file was refused. Check both the SMB share permissions and Windows file Read permissions for this game file";
+    else if(!strcmp(failure->reason,"catalog_collection_limit"))what="That folder holds more subfolders than one scan allows. Choose the folder that holds the games themselves";
     else if(strstr(failure->reason,"expired")||strstr(failure->source_reason,"expired"))what="The library scan timed out";
     else if(*failure->source&&failure->container_result==BW_PFS_IO)what="The share connected, but a game file could not be read or verified";
     else if(strstr(failure->reason,"changed")||strstr(failure->source_reason,"changed")||strstr(failure->reason,"generation")||strstr(failure->source_reason,"generation"))what="The source changed or could not be read consistently";
@@ -796,11 +894,15 @@ static int discover_one(void *opaque,struct bw_share_config *share,struct bw_nat
     (void)opaque;struct bw_source_smb source={0};double start=now();if(start<0)return -1;source.deadline=start+180;
     const char *stage="smb-connect";
     char share_name[128];memcpy(share_name,share->share,sizeof share_name);
+    /* Snapshot the selected folders before the connection copy is cleared. */
+    char root_paths[BW_SHARE_MAX_ROOTS][BW_SHARE_ROOT_MAX];const char *roots[BW_SHARE_MAX_ROOTS];
+    unsigned root_count=share->root_count;if(root_count>BW_SHARE_MAX_ROOTS)return -1;
+    for(unsigned i=0;i<root_count;i++){memcpy(root_paths[i],share->roots[i],BW_SHARE_ROOT_MAX);root_paths[i][BW_SHARE_ROOT_MAX-1]=0;roots[i]=root_paths[i];}
     source.smb=smb2_init_context();if(!source.smb){check_failure(&out->failure,share_name,stage,-1,0,"smb_context_allocation_failed",NULL);bw_share_clear(share);return -1;}
     smb2_set_timeout(source.smb,10);smb2_set_sign(source.smb,1);smb2_set_security_mode(source.smb,SMB2_NEGOTIATE_SIGNING_ENABLED|SMB2_NEGOTIATE_SIGNING_REQUIRED);smb2_set_user(source.smb,share->user);smb2_set_password(source.smb,share->password);
     int result=smb2_connect_share(source.smb,share->server,share->share,share->user);bw_share_clear(share);if(result<0)goto done;
     stage="catalog";
-    result=bw_source_catalog_scan(&source,&out->catalog);if(result)goto done;
+    result=bw_source_catalog_scan_roots(&source,&out->catalog,root_count?roots:NULL,root_count);if(result)goto done;
     if(out->catalog.count){out->covers=calloc(out->catalog.count,sizeof *out->covers);if(!out->covers){result=-1;goto done;}out->cover_count=out->catalog.count;}
     stage="artwork";
     for(size_t i=0;i<out->catalog.count;i++){
@@ -824,61 +926,94 @@ static int discover_one(void *opaque,struct bw_share_config *share,struct bw_nat
 done:
     if(result){
         uint32_t status=!strcmp(stage,"smb-connect")&&source.smb?(uint32_t)smb2_get_nterror(source.smb):source.last_status;
-        check_failure(&out->failure,share_name,stage,result,status,out->catalog.error,source.error);
+        /* Name what was actually scanned: a check that reports only the share
+         * leaves the selected folder out of the message the user has to act on. */
+        char label[192];if(root_count)snprintf(label,sizeof label,"%.60s (%.120s)",share_name,root_paths[0]);
+        else snprintf(label,sizeof label,"%.60s (whole share)",share_name);
+        check_failure(&out->failure,label,stage,result,status,out->catalog.error,source.error);
         check_source_failure(&out->failure,&out->catalog.failure);
         bw_send_log("connection-source-failure","share=%.127s stage=%s result=%d smb_status=0x%08x catalog_reason=%.128s source_reason=%.128s requests=%u entries=%u",share_name,stage,result,status,out->failure.reason,out->failure.source_reason,source.requests,source.entries);
     }
     out->requests=source.requests;out->entries=source.entries;out->content_bytes=source.content_bytes;
     if(source.smb)smb2_destroy_context(source.smb);return result;
 }
-/* Merge metadata and owned artwork together. Relative paths may repeat across
- * shares; no title/path-only deduplication can replace their source binding. */
-static int library_merge(struct bw_native_library *out,struct bw_native_library parts[2]){
-    size_t total=parts[0].catalog.count+parts[1].catalog.count;
-    if(total>BW_CATALOG_MAX_ITEMS||parts[0].cover_bytes>BW_NATIVE_COVER_LIMIT||
-       parts[1].cover_bytes>BW_NATIVE_COVER_LIMIT-parts[0].cover_bytes||
-       parts[1].requests>UINT32_MAX-parts[0].requests||parts[1].entries>UINT32_MAX-parts[0].entries||
-       parts[1].content_bytes>UINT64_MAX-parts[0].content_bytes)return -1;
-    uint32_t *dst[]={&out->catalog.collections,&out->catalog.entries,&out->catalog.skipped,&out->catalog.unsearched};
-    uint32_t a[]={parts[0].catalog.collections,parts[0].catalog.entries,parts[0].catalog.skipped,parts[0].catalog.unsearched};
-    uint32_t b[]={parts[1].catalog.collections,parts[1].catalog.entries,parts[1].catalog.skipped,parts[1].catalog.unsearched};
-    for(unsigned i=0;i<4;i++){if(b[i]>UINT32_MAX-a[i])return -1;*dst[i]=a[i]+b[i];}
-    if(total){out->catalog.items=calloc(total,sizeof *out->catalog.items);out->covers=calloc(total,sizeof *out->covers);
-        if(!out->catalog.items||!out->covers)return -1;}
-    out->catalog.count=out->catalog.capacity=out->cover_count=total;
-    size_t index[2]={0,0};
-    for(size_t i=0;i<total;i++){
-        unsigned from;
-        if(index[0]==parts[0].catalog.count)from=1;
-        else if(index[1]==parts[1].catalog.count)from=0;
-        else{int order=catalog_order(parts[0].catalog.items+index[0],parts[1].catalog.items+index[1]);if(!order)return -1;from=order>0;}
-        struct bw_native_library *part=parts+from;size_t at=index[from]++;
-        out->catalog.items[i]=part->catalog.items[at];
-        if(part->covers){out->covers[i]=part->covers[at];memset(part->covers+at,0,sizeof *part->covers);}
+/* Merge metadata and owned artwork from every connection into one library.
+ * Relative paths may repeat across shares; no title/path-only deduplication can
+ * replace their source binding, so an identical source/share pair is refused
+ * instead of being silently collapsed. Each part is already ordered. */
+static int library_merge(struct bw_native_library *out,struct bw_native_library *parts,unsigned count){
+    if(!out||!parts||!count||count>BW_SHARE_MAX_CONNECTIONS)return -1;
+    size_t total=0;uint64_t covers=0,content=0;uint32_t requests=0,entries=0,sum[4]={0,0,0,0};
+    for(unsigned i=0;i<count;i++){
+        struct bw_native_library *part=parts+i;
+        if(part->catalog.count>BW_CATALOG_MAX_ITEMS-total)return -1;
+        if(part->cover_bytes>BW_NATIVE_COVER_LIMIT-covers)return -1;
+        if(part->requests>UINT32_MAX-requests||part->entries>UINT32_MAX-entries)return -1;
+        if(part->content_bytes>UINT64_MAX-content)return -1;
+        total+=part->catalog.count;covers+=part->cover_bytes;requests+=part->requests;
+        entries+=part->entries;content+=part->content_bytes;
+        const uint32_t add[4]={part->catalog.collections,part->catalog.entries,part->catalog.skipped,part->catalog.unsearched};
+        for(unsigned j=0;j<4;j++){if(add[j]>UINT32_MAX-sum[j])return -1;sum[j]+=add[j];}
     }
-    out->cover_bytes=parts[0].cover_bytes+parts[1].cover_bytes;
-    out->requests=parts[0].requests+parts[1].requests;out->entries=parts[0].entries+parts[1].entries;
-    out->content_bytes=parts[0].content_bytes+parts[1].content_bytes;return 0;
-}
-static int discover(void *opaque,struct bw_share_config *configured,struct bw_native_library *out){
-    struct bw_native_library parts[2]={{0},{0}};struct bw_share_config connection={0};int result=-1;
-    for(unsigned i=0;i<2;i++){
-        if(i&&!*configured->share2)break;
-        const char *selected=i?configured->share2:configured->share;
-        if(bw_share_select(&connection,configured,i?configured->share2:NULL)){
-            check_failure(&out->failure,selected,"share-selection",-1,0,"invalid_share_selection",NULL);goto done;
+    if(total){
+        out->catalog.items=calloc(total,sizeof *out->catalog.items);
+        out->covers=calloc(total,sizeof *out->covers);
+        if(!out->catalog.items||!out->covers)return -1;
+    }
+    out->catalog.count=out->catalog.capacity=out->cover_count=total;
+    out->catalog.collections=sum[0];out->catalog.entries=sum[1];out->catalog.skipped=sum[2];out->catalog.unsearched=sum[3];
+    out->cover_bytes=covers;out->requests=requests;out->entries=entries;out->content_bytes=content;
+    size_t index[BW_SHARE_MAX_CONNECTIONS]={0};
+    for(size_t at=0;at<total;at++){
+        unsigned pick=count;
+        for(unsigned i=0;i<count;i++){
+            if(index[i]==parts[i].catalog.count)continue;
+            if(pick==count){pick=i;continue;}
+            int order=catalog_order(parts[pick].catalog.items+index[pick],parts[i].catalog.items+index[i]);
+            if(!order)return -1;
+            if(order>0)pick=i;
         }
-        if(discover_one(opaque,&connection,parts+i,BW_NATIVE_COVER_LIMIT-parts[0].cover_bytes)||!valid_library(parts+i)){
-            out->failure=parts[i].failure;
+        if(pick==count)return -1;
+        size_t from=index[pick]++;
+        out->catalog.items[at]=parts[pick].catalog.items[from];
+        if(parts[pick].covers){out->covers[at]=parts[pick].covers[from];memset(parts[pick].covers+from,0,sizeof *parts[pick].covers);}
+    }
+    return 0;
+}
+static int discover(void *opaque,struct bw_share_set *configured,struct bw_native_library *out){
+    struct bw_native_library parts[BW_SHARE_MAX_CONNECTIONS];int result=-1;
+    memset(parts,0,sizeof parts);
+    if(!configured||!configured->count||configured->count>BW_SHARE_MAX_CONNECTIONS){
+        check_failure(&out->failure,NULL,"share-selection",-1,0,"invalid_share_selection",NULL);goto done;
+    }
+    for(unsigned i=0;i<configured->count;i++){
+        struct bw_native_library *part=parts+i;
+        /* One connection exposes exactly one share and its own folder list. */
+        struct bw_share_config connection=configured->conn[i];
+        memset(connection.share2,0,sizeof connection.share2);
+        memset(connection.roots2,0,sizeof connection.roots2);connection.root2_count=0;
+        const char *selected=configured->conn[i].share;
+        uint64_t used=0;for(unsigned j=0;j<i;j++)used+=parts[j].cover_bytes;
+        if(discover_one(opaque,&connection,part,(size_t)(BW_NATIVE_COVER_LIMIT-used))||!valid_library(part)){
+            out->failure=part->failure;out->failure_connection=i+1;
             if(!*out->failure.stage)check_failure(&out->failure,selected,"catalog",-1,0,"catalog_validation_failed",NULL);
             goto done;
         }
     }
-    result=library_merge(out,parts);
+    result=library_merge(out,parts,configured->count);
     if(result)check_failure(&out->failure,NULL,"library-merge",result,0,"catalog_merge_failed",NULL);
 done:
-    bw_share_clear(&connection);bw_share_clear(configured);
-    for(unsigned i=0;i<2;i++)bw_native_library_destroy(parts+i);return result;
+    /* The caller owns and clears the configured set: it is also the input for
+     * the published per-connection status of this pass. */
+    for(unsigned i=0;i<BW_SHARE_MAX_CONNECTIONS;i++)bw_native_library_destroy(parts+i);return result;
+}
+/* Adapt an injected single-connection discovery into the set form. Host tests
+ * keep their exact one-share contract; production uses the set default. */
+static int legacy_discover(struct bw_native_backend *p,struct bw_share_set *set,struct bw_native_library *out){
+    if(!p->ops.discover||!set||set->count!=1)return -1;
+    struct bw_share_config config=set->conn[0];
+    int result=p->ops.discover(p->opaque,&config,out);
+    bw_share_clear(&config);return result;
 }
 static int settings_idle(void *opaque){
     struct bw_native_backend *p=opaque;int (*guard)(void *,uint32_t)=NULL;void *owner=NULL;uint32_t operation=0;int eligible=0;
@@ -894,7 +1029,7 @@ static int settings_idle(void *opaque){
     pthread_mutex_unlock(&p->lock);return changed?-1:0;
 }
 static void *scan(void *opaque){
-    struct bw_native_backend *p=opaque;struct bw_share_config config={0},after={0};struct bw_native_library next={0},old={0};
+    struct bw_native_backend *p=opaque;struct bw_share_set config={0},after={0};struct bw_native_library next={0},old={0};
 #ifdef BW_HOME_STARTUP
     unsigned char observed_ready[BW_CATALOG_MAX_ITEMS]={0};
 #endif
@@ -903,29 +1038,33 @@ static void *scan(void *opaque){
     bw_send_log(setup?"connection-check-begin":"library-scan-begin","operation=%u",p->setup_operation);
     if(setup){
         if(settings_idle(p)){error=SETUP_IDLE_ERROR;phase=BACKEND_FAILED;goto done;}
-        config=p->pending.config;
+        config=p->pending.set;
     }else{
-        int loaded=p->settings_enabled?p->ops.read_settings(p->opaque,&config,&before_generation):p->ops.load(p->opaque,&config);
-        if(loaded||!valid_config(&config))goto done;
+        int loaded=p->settings_enabled?settings_set_read(p,&config,&before_generation):settings_set_load(p,&config);
+        if(loaded||!bw_native_setup_set_valid(&config))goto done;
         cp_sha_bytes(&config,sizeof config,before_digest);
-        if(!p->settings_enabled){pthread_mutex_lock(&p->lock);memcpy(p->server,config.server,sizeof p->server);memcpy(p->share,config.share,sizeof p->share);memcpy(p->share2,config.share2,sizeof p->share2);pthread_mutex_unlock(&p->lock);}
+        if(!p->settings_enabled){pthread_mutex_lock(&p->lock);memcpy(p->server,config.conn[0].server,sizeof p->server);memcpy(p->share,config.conn[0].share,sizeof p->share);
+            memcpy(p->share2,config.conn[0].share2,sizeof p->share2);pthread_mutex_unlock(&p->lock);}
     }
     phase=BACKEND_FAILED;
-    if(p->ops.discover(p->opaque,&config,&next)||!valid_library(&next)){error=SETUP_CONNECTION_ERROR;goto done;}
+    pthread_mutex_lock(&p->lock);
+    for(unsigned i=0;i<BW_SHARE_MAX_CONNECTIONS;i++){p->connection[i].state=0;p->connection[i].reason[0]=0;p->connection[i].nt_status=0;}
+    pthread_mutex_unlock(&p->lock);
+    if((p->ops.discover_set?p->ops.discover_set(p->opaque,&config,&next):legacy_discover(p,&config,&next))||!valid_library(&next)){error=SETUP_CONNECTION_ERROR;goto done;}
     if(setup){
         if(settings_idle(p)){error=SETUP_IDLE_ERROR;goto done;}
         if(!p->pending.unchanged){
             pthread_mutex_lock(&p->lock);p->setup_phase=SETUP_SAVING;pthread_mutex_unlock(&p->lock);struct bw_setup_saved saved={0};
-            int stored=p->ops.save_settings(p->opaque,&p->pending.config,&p->pending.expected,p->pending.nonce,settings_idle,p,&saved);
+            int stored=settings_set_store(p,&p->pending.set,&p->pending.expected,p->pending.nonce,settings_idle,p,&saved);
             settings_saved=saved.published!=0;
             if(stored||!saved.published||!saved.verified){error=stored==BW_SETUP_SAVE_UNCONFIRMED||saved.published?SETUP_UNCONFIRMED_ERROR:stored==BW_SETUP_SAVE_STALE?SETUP_STALE_ERROR:stored==BW_SETUP_SAVE_BUSY?SETUP_IDLE_ERROR:SETUP_SAVE_ERROR;goto done;}
         }
-        if(p->ops.read_settings(p->opaque,&after,&after_generation)!=BW_SETUP_VALID||!config_equal(&after,&p->pending.config)||
+        if(settings_set_read(p,&after,&after_generation)!=BW_SETUP_VALID||!set_equal(&after,&p->pending.set)||
             (p->pending.unchanged&&!bw_native_setup_generation_equal(&p->pending.expected,&after_generation))){error=p->pending.unchanged?SETUP_STALE_ERROR:SETUP_UNCONFIRMED_ERROR;goto done;}
     }else{
         phase=BACKEND_CONFIG_CHANGED;
-        int loaded=p->settings_enabled?p->ops.read_settings(p->opaque,&after,&after_generation):p->ops.load(p->opaque,&after);
-        if(loaded||!valid_config(&after))goto done;
+        int loaded=p->settings_enabled?settings_set_read(p,&after,&after_generation):settings_set_load(p,&after);
+        if(loaded||!bw_native_setup_set_valid(&after))goto done;
         cp_sha_bytes(&after,sizeof after,after_digest);
         if(memcmp(before_digest,after_digest,sizeof before_digest)||(p->settings_enabled&&!bw_native_setup_generation_equal(&before_generation,&after_generation)))goto done;
     }
@@ -933,21 +1072,30 @@ static void *scan(void *opaque){
         next.prepared=calloc(next.catalog.count,sizeof *next.prepared);if(!next.prepared){phase=BACKEND_FAILED;goto done;}
         for(size_t i=0;i<next.catalog.count;i++){
             const struct bw_catalog_item *item=&next.catalog.items[i];if(!bw_source_catalog_available(item))continue;struct bw_provider_binding binding;
-            if(bw_source_catalog_binding(&binding,&after,item)||p->ops.inspect(p->opaque,&binding,&next.prepared[i]))next.prepared[i].state=BW_PREPARED_UNKNOWN;
+            if(set_binding(&binding,&after,item)||p->ops.inspect(p->opaque,&binding,&next.prepared[i]))next.prepared[i].state=BW_PREPARED_UNKNOWN;
 #ifdef BW_HOME_STARTUP
             else if(p->ops.prepare==prepare&&i<BW_CATALOG_MAX_ITEMS&&next.prepared[i].state==BW_PREPARED_VALID&&
                 !home_ready_observe(p,&binding,next.prepared+i,&after_generation))observed_ready[i]=1;
 #endif
         }
-        struct bw_share_config checked={0};struct bw_setup_generation check_generation={0};
-        int changed=p->ops.read_settings(p->opaque,&checked,&check_generation)!=BW_SETUP_VALID||!bw_native_setup_generation_equal(&after_generation,&check_generation);
-        bw_share_clear(&checked);if(changed){phase=BACKEND_CONFIG_CHANGED;goto done;}
+        struct bw_share_set recheck={0};struct bw_setup_generation check_generation={0};
+        int changed=settings_set_read(p,&recheck,&check_generation)!=BW_SETUP_VALID||!bw_native_setup_generation_equal(&after_generation,&check_generation);
+        bw_share_set_clear(&recheck);if(changed){phase=BACKEND_CONFIG_CHANGED;goto done;}
     }
     if(removal_cache(p,&next,&after)){phase=BACKEND_FAILED;goto done;}
     phase=BACKEND_READY;success=1;
 done:
     bw_send_log(setup?"connection-check-end":"library-scan-end","operation=%u success=%d error=%d phase=%d",p->setup_operation,success,error,phase);
     pthread_mutex_lock(&p->lock);p->phase=phase;
+    /* Publish per-connection outcomes for the status sheet: a completed pass
+     * read every connection, a failure names the connection that refused. */
+    if(success)for(unsigned i=0;i<config.count&&i<BW_SHARE_MAX_CONNECTIONS;i++){p->connection[i].state=1;p->connection[i].reason[0]=0;p->connection[i].nt_status=0;}
+    else if(*next.failure.stage)for(unsigned i=0;i<config.count&&i<BW_SHARE_MAX_CONNECTIONS;i++){
+        if(next.failure_connection!=i+1)continue;
+        p->connection[i].state=2;p->connection[i].nt_status=next.failure.nt_status;
+        strncpy(p->connection[i].reason,next.failure.reason,sizeof p->connection[i].reason-1);
+        p->connection[i].reason[sizeof p->connection[i].reason-1]=0;break;
+    }
     memset(&p->check_failure,0,sizeof p->check_failure);p->check_message[0]=0;p->check_settings_saved=settings_saved!=0;
     if(!success&&*next.failure.stage)check_failure_message(p,&next.failure,settings_saved);
     if(success){
@@ -965,7 +1113,7 @@ done:
     }
     else p->stale=p->library.catalog.count>0;
     if(setup&&!success){p->setup_error=error?error:SETUP_CONNECTION_ERROR;p->setup_phase=error==SETUP_UNCONFIRMED_ERROR?SETUP_UNCONFIRMED:SETUP_FAILED;if(error==SETUP_UNCONFIRMED_ERROR)p->setup_blocked=1;}
-    bw_native_sensitive_clear(&p->pending,sizeof p->pending);bw_share_clear(&config);bw_share_clear(&after);
+    bw_native_sensitive_clear(&p->pending,sizeof p->pending);bw_share_set_clear(&config);bw_share_set_clear(&after);
     p->active=0;pthread_mutex_unlock(&p->lock);bw_native_library_destroy(&next);bw_native_library_destroy(&old);return NULL;
 }
 struct bw_native_backend *bw_native_backend_create(const struct bw_native_backend_ops *ops,void *opaque){
@@ -974,9 +1122,16 @@ struct bw_native_backend *bw_native_backend_create(const struct bw_native_backen
     if(pthread_mutex_init(&p->dispatch_lock,NULL)){pthread_mutex_destroy(&p->lock);free(p);return NULL;}
     p->jobs=bw_native_jobs_create();
     if(!p->jobs){pthread_mutex_destroy(&p->dispatch_lock);pthread_mutex_destroy(&p->lock);free(p);return NULL;}
-    p->ops=(struct bw_native_backend_ops){.load=ops&&ops->load?ops->load:load,.discover=ops&&ops->discover?ops->discover:discover,
+    p->ops=(struct bw_native_backend_ops){.load=ops&&ops->load?ops->load:load,.discover=ops?ops->discover:NULL,
         .read_settings=ops?ops->read_settings:read_settings,.save_settings=ops?ops->save_settings:save_settings,
         .idle=ops&&ops->idle?ops->idle:bw_native_setup_idle,.nonce=ops&&ops->nonce?ops->nonce:nonce};p->opaque=opaque;
+    /* A host test that injects any single-connection operation keeps the
+     * historical one-connection path; production gets the set forms. */
+    int injected=ops&&(ops->load||ops->discover||ops->read_settings||ops->save_settings);
+    p->ops.load_set=ops&&ops->load_set?ops->load_set:injected?NULL:load_set;
+    p->ops.discover_set=ops&&ops->discover_set?ops->discover_set:injected?NULL:discover;
+    p->ops.read_set=ops&&ops->read_set?ops->read_set:injected?NULL:set_read;
+    p->ops.save_set=ops&&ops->save_set?ops->save_set:injected?NULL:set_store;
     p->ops.prepare=ops?(ops->prepare?ops->prepare:ops->native_preparation?prepare:NULL):prepare;
     p->ops.inspect=ops?(ops->inspect?ops->inspect:ops->native_preparation?inspected:NULL):inspected;
     p->ops.play=ops?ops->play:NULL;p->ops.close=ops?ops->close:NULL;
@@ -1131,10 +1286,6 @@ static void prepared_absence_poll(struct bw_native_backend *p){
     int length=snprintf(parent,sizeof parent,"%s/games",backend_data_root);
     if(length<0||(size_t)length>=sizeof parent||!realpath(parent,resolved)||strcmp(parent,resolved)||
        lstat(parent,&before)||!S_ISDIR(before.st_mode))return;
-    struct bw_share_config connection={0};
-    snprintf(connection.server,sizeof connection.server,"%s",p->server);
-    snprintf(connection.share,sizeof connection.share,"%s",p->share);
-    snprintf(connection.share2,sizeof connection.share2,"%s",p->share2);
     unsigned changed=0;
     for(size_t i=0;i<p->library.catalog.count;i++){
         const struct bw_catalog_item *item=p->library.catalog.items+i;
@@ -1142,7 +1293,7 @@ static void prepared_absence_poll(struct bw_native_backend *p){
         if(!bw_source_catalog_available(item)||
            cached->state!=BW_PREPARED_VALID||(cached->prepared_policy&&cached->prepared_policy!=3)||!nonce_valid(cached->run)||
            cached->retirement!=BW_RETIRE_NONE||removed_at(p,i)||registration_waiting(p,item->title_id)||
-           bw_source_catalog_binding(&binding,&connection,item)||
+           set_binding(&binding,&p->settings_set,item)||
            !memchr(cached->game,0,sizeof cached->game)||strcmp(cached->game,binding.binding.game)||
            (p->removing.unknown&&!strcmp(p->removing.selected.identity.binding.game,cached->game)))continue;
         length=snprintf(path,sizeof path,"%s/%s",parent,binding.binding.game);
@@ -1165,6 +1316,28 @@ static void prepared_absence_poll(struct bw_native_backend *p){
     }
     if(changed)p->generation++;
 }
+/* Public connection list: address, share, account name, folder selection and
+ * the outcome of the last pass. Never a password and never an NT status code. */
+static void connections_json(struct bw_json *json,const struct bw_native_backend *p){
+    unsigned written=0;
+    bw_json_text(json,"[");
+    for(unsigned i=0;i<p->settings_set.count&&i<BW_SHARE_MAX_CONNECTIONS;i++){
+        const struct bw_share_config *c=&p->settings_set.conn[i];
+        char id[300];if(bw_share_connection_id(&p->settings_set,i,id,sizeof id))id[0]=0;
+        if(written++)bw_json_text(json,",");
+        bw_json_text(json,"{\"id\":");bw_json_string(json,id);
+        bw_json_text(json,",\"server\":");bw_json_string(json,c->server);
+        bw_json_text(json,",\"share\":");bw_json_string(json,c->share);
+        bw_json_text(json,",\"user\":");bw_json_string(json,c->user);
+        bw_json_format(json,",\"passwordSaved\":%s",(p->password_mask>>i)&1u?"true":"false");
+        bw_json_text(json,",\"roots\":");roots_json(json,c->roots,c->root_count);
+        bw_json_text(json,",\"status\":");
+        bw_json_string(json,p->connection[i].state==1?"connected":p->connection[i].state==2?"failed":"unknown");
+        bw_json_text(json,",\"reason\":");bw_json_string(json,p->connection[i].reason);
+        bw_json_text(json,"}");
+    }
+    bw_json_text(json,"]");
+}
 static int state(struct bw_native_backend *p,struct bw_native_response *out){
     struct bw_json json={.maximum=16u*1024u*1024u};char *jobs=NULL;size_t job_size=0;pthread_mutex_lock(&p->lock);
     settings_sync(p);
@@ -1177,8 +1350,13 @@ static int state(struct bw_native_backend *p,struct bw_native_response *out){
         container_candidates++;if(p->library.catalog.items[i].state==BW_CATALOG_CONTAINER_READY)containers_validated++;else containers_rejected++;
     }
     bw_json_text(&json,"{\"backend\":\"native\",\"settings\":{\"gamesFolder\":\"\",\"ps5Address\":\"\",\"server\":");bw_json_string(&json,p->server);
-    bw_json_text(&json,",\"share\":");bw_json_string(&json,p->share);bw_json_text(&json,",\"share2\":");bw_json_string(&json,p->share2);bw_json_text(&json,",\"user\":");bw_json_string(&json,p->user);
-    bw_json_format(&json,",\"passwordSaved\":%s},\"pc\":{\"address\":",p->password_saved?"true":"false");bw_json_string(&json,p->server);
+    bw_json_text(&json,",\"share\":");bw_json_string(&json,p->share);bw_json_text(&json,",\"share2\":");bw_json_string(&json,p->share2);
+    bw_json_text(&json,",\"roots\":");roots_json(&json,p->roots,p->root_count);
+    bw_json_text(&json,",\"roots2\":");roots_json(&json,p->roots2,p->root2_count);
+    bw_json_text(&json,",\"user\":");bw_json_string(&json,p->user);
+    bw_json_format(&json,",\"passwordSaved\":%s,\"connections\":",p->password_saved?"true":"false");
+    connections_json(&json,p);
+    bw_json_text(&json,"},\"pc\":{\"address\":");bw_json_string(&json,p->server);
     bw_json_format(&json,"},\"share\":{\"shared\":%s,\"name\":",p->phase==BACKEND_READY?"true":"false");bw_json_string(&json,p->share);
     bw_json_text(&json,"},\"ps5\":{\"reachable\":true,\"fileManager\":false,\"payloadManager\":false},\"blackwire\":\"running\",\"stream\":{\"phase\":");
     bw_json_string(&json,*p->playing.phase?p->playing.phase:"unverified");bw_json_text(&json,",\"message\":");bw_json_string(&json,*p->playing.message?p->playing.message:"Game session status has not been checked.");
@@ -1218,10 +1396,6 @@ static int state(struct bw_native_backend *p,struct bw_native_response *out){
     bw_json_format(&json,",\"generation\":%llu,\"stale\":%s,\"items\":%zu,\"collections\":%u,\"entries\":%u,\"unsearched\":%u,\"coverBytes\":%zu,\"coverLimit\":%u,\"contentBytes\":%llu,\"requests\":%u,\"containerCandidates\":%u,\"containersValidated\":%u,\"containersRejected\":%u},\"games\":[",
         (unsigned long long)p->generation,p->stale?"true":"false",visible_count,p->library.catalog.collections,p->library.catalog.entries,p->library.catalog.unsearched,
         p->library.cover_bytes,BW_NATIVE_COVER_LIMIT,(unsigned long long)p->library.content_bytes,p->library.requests,container_candidates,containers_validated,containers_rejected);
-    struct bw_share_config public_binding_connection={0};
-    snprintf(public_binding_connection.server,sizeof public_binding_connection.server,"%s",p->server);
-    snprintf(public_binding_connection.share,sizeof public_binding_connection.share,"%s",p->share);
-    snprintf(public_binding_connection.share2,sizeof public_binding_connection.share2,"%s",p->share2);
     for(size_t i=0;i<visible_count;i++){
         const struct bw_catalog_item *item=&p->library.catalog.items[i];const struct bw_native_prepared *prepared=p->library.prepared&&bw_source_catalog_available(item)?&p->library.prepared[i]:NULL;
         int owned_prepared=prepared&&prepared->state==BW_PREPARED_VALID;
@@ -1249,7 +1423,7 @@ static int state(struct bw_native_backend *p,struct bw_native_response *out){
         bw_json_text(&json,i?",{\"name\":":"{\"name\":");bw_json_string(&json,item->source);bw_json_text(&json,",\"source\":");bw_json_string(&json,item->source);
         struct bw_provider_binding public_binding={0};
         bw_json_text(&json,",\"sourceBinding\":");bw_json_string(&json,bw_source_catalog_available(item)&&
-            !bw_source_catalog_binding(&public_binding,&public_binding_connection,item)?public_binding.binding.game:"");
+            !set_binding(&public_binding,&p->settings_set,item)?public_binding.binding.game:"");
         bw_json_text(&json,",\"sourceShare\":");bw_json_string(&json,*item->source_share?item->source_share:p->share);
         bw_json_text(&json,",\"title\":");bw_json_string(&json,*item->title?item->title:item->name);bw_json_text(&json,",\"titleId\":");bw_json_string(&json,item->title_id);
         bw_json_text(&json,",\"sourceKind\":");bw_json_string(&json,bw_source_catalog_kind(item)==BW_PROVIDER_CONTAINER?"container":"folder");
@@ -1430,7 +1604,7 @@ static int send_owned(struct bw_native_backend *p,const char *authority,const vo
     unsigned difference=0;if(!token||strlen(token)!=32)return text(out,403,"{\"error\":\"Refresh Blackwire before preparing a game\"}");
     for(unsigned i=0;i<32;i++)difference|=(unsigned char)token[i]^(unsigned char)p->setup_token[i];if(difference)return text(out,403,"{\"error\":\"Refresh Blackwire before preparing a game\"}");
     struct bw_native_send_request request;if(bw_native_send_request_parse(body,size,&request))return text(out,400,"{\"error\":\"Choose a game from the current library\"}");
-    struct bw_share_config config={0};struct bw_setup_generation generation={0};char accepted[192];int status=409,setup_only=0;const char *reply="{\"error\":\"Refresh the library before preparing this game\"}";
+    struct bw_share_config config={0};struct bw_share_set settings={0};struct bw_setup_generation generation={0};char accepted[192];int status=409,setup_only=0;const char *reply="{\"error\":\"Refresh the library before preparing this game\"}";
     pthread_mutex_lock(&p->lock);settings_sync(p);
     if(p->active){reply="{\"error\":\"Wait for the current operation to finish\"}";goto done;}
     if(p->control_release_unknown){reply="{\"error\":\"A previous operation has an unconfirmed release. Resolve its status before Send.\"}";goto done;}
@@ -1450,12 +1624,12 @@ static int send_owned(struct bw_native_backend *p,const char *authority,const vo
 #endif
         {reply="{\"error\":\"Startup files and dashboard setup are already ready. Choose Play.\"}";goto done;}
     }
-    int loaded=p->ops.read_settings(p->opaque,&config,&generation);settings_adopt(p,loaded,&config,&generation,1);
+    int loaded=settings_set_read(p,&settings,&generation);settings_adopt(p,loaded,&settings,&generation,1);
     if(loaded!=BW_SETUP_VALID||request.settings_revision!=p->settings_revision||!bw_native_setup_generation_equal(&generation,&p->settings_generation))goto done;
     if(p->joinable){if(pthread_join(p->worker,NULL)){status=503;goto done;}p->joinable=0;}
     if(!p->library.prepared){p->library.prepared=calloc(p->library.catalog.count,sizeof *p->library.prepared);if(!p->library.prepared){status=503;goto done;}}
     struct bw_native_prepare_selection selection={0};const struct bw_catalog_item *selected=&p->library.catalog.items[item];
-    if(bw_source_catalog_binding(&selection.identity,&config,selected)){status=503;goto done;}
+    if(bw_share_set_select(&config,&settings,selected->source_share)||bw_source_catalog_binding(&selection.identity,&config,selected)){status=503;goto done;}
 #ifdef BW_NATIVE_PRELOAD
     const char *ownership=send_registration_preflight(p,&selection.identity);if(ownership){reply=ownership;goto done;}
 #endif
@@ -1470,7 +1644,7 @@ static int send_owned(struct bw_native_backend *p,const char *authority,const vo
     p->joinable=1;snprintf(accepted,sizeof accepted,"{\"ok\":true,\"jobId\":\"%s\",\"message\":\"%s\"}",selection.run,
         setup_only?"Keeping startup files; finishing reader and PS5 dashboard setup":"Preparing startup files directly from the PC");status=202;reply=accepted;
 done:
-    pthread_mutex_unlock(&p->lock);bw_share_clear(&config);bw_native_sensitive_clear(&request,sizeof request);return text(out,status,reply);
+    pthread_mutex_unlock(&p->lock);bw_share_clear(&config);bw_share_set_clear(&settings);bw_native_sensitive_clear(&request,sizeof request);return text(out,status,reply);
 }
 static int send(struct bw_native_backend *p,const void *body,size_t size,const char *token,struct bw_native_response *out){return send_owned(p,NULL,body,size,token,out);}
 #include "native_backend_removal.h"
@@ -1588,7 +1762,7 @@ static int start_play(struct bw_native_backend *p,const void *body,size_t size,c
     if(!p->ops.play||!p->ops.close||!p->settings_enabled)return text(out,409,"{\"error\":\"Native playback is unavailable in this build\"}");
     if(!action_authorized(p,token))return text(out,403,"{\"error\":\"Refresh Blackwire before starting a game\"}");
     struct bw_native_send_request request;if(bw_native_send_request_parse(body,size,&request))return text(out,400,"{\"error\":\"Choose a prepared game from the current library\"}");
-    struct bw_share_config config={0};struct bw_setup_generation generation={0};int status=409;const char *reply="{\"error\":\"Refresh the library before starting this game\"}";char accepted[192];
+    struct bw_share_config config={0};struct bw_share_set settings={0};struct bw_setup_generation generation={0};int status=409;const char *reply="{\"error\":\"Refresh the library before starting this game\"}";char accepted[192];
     pthread_mutex_lock(&p->lock);settings_sync(p);
     if(p->active){reply="{\"error\":\"Close the active game or wait for the current operation\"}";goto done;}
     if(p->phase!=BACKEND_READY||p->stale||p->setup_blocked||p->settings_status!=BW_SETUP_VALID||request.library_generation!=p->generation||request.settings_revision!=p->settings_revision)goto done;
@@ -1603,13 +1777,13 @@ static int start_play(struct bw_native_backend *p,const void *body,size_t size,c
     int prepare_needed=!present&&prepare_missing&&p->ops.prepare&&!p->preparation_blocked&&
         (!p->library.prepared||p->library.prepared[item].state==BW_PREPARED_ABSENT||upgrade);
     if(!present&&!prepare_needed){reply="{\"error\":\"Prepare or inspect startup files before playing this source\"}";goto done;}
-    int loaded=p->ops.read_settings(p->opaque,&config,&generation);settings_adopt(p,loaded,&config,&generation,1);
+    int loaded=settings_set_read(p,&settings,&generation);settings_adopt(p,loaded,&settings,&generation,1);
     if(loaded!=BW_SETUP_VALID||request.settings_revision!=p->settings_revision||!bw_native_setup_generation_equal(&generation,&p->settings_generation))goto done;
     if(p->ops.idle(p->opaque)){reply="{\"error\":\"Close running games before starting this source\"}";goto done;}
     if(p->joinable){if(pthread_join(p->worker,NULL)){status=503;goto done;}p->joinable=0;}
     if(!p->library.prepared){p->library.prepared=calloc(p->library.catalog.count,sizeof *p->library.prepared);if(!p->library.prepared){status=503;goto done;}}
     struct bw_native_play_selection selection={.prepared=p->library.prepared[item],.connection=generation};
-    if(bw_source_catalog_binding(&selection.identity,&config,p->library.catalog.items+item)||
+    if(bw_share_set_select(&config,&settings,p->library.catalog.items[item].source_share)||bw_source_catalog_binding(&selection.identity,&config,p->library.catalog.items+item)||
        p->ops.nonce(p->opaque,selection.run)||!nonce_valid(selection.run)||!strcmp(selection.run,p->playing.selection.run)){status=503;reply="{\"error\":\"A fresh private game session could not start\"}";goto done;}
     /* The bounded failure history is never evicted to admit a new launch. */
     if(!revalidation_capacity(p,selection.identity.binding.game)){status=503;reply="{\"error\":\"Revalidate a failed startup copy before another new source can launch\"}";goto done;}
@@ -1631,7 +1805,7 @@ static int start_play(struct bw_native_backend *p,const void *body,size_t size,c
     memset(&p->last_failure,0,sizeof p->last_failure);
     p->joinable=1;snprintf(accepted,sizeof accepted,"{\"ok\":true,\"runId\":\"%s\",\"message\":\"Checking and starting the selected game\"}",selection.run);status=202;reply=accepted;
 done:
-    pthread_mutex_unlock(&p->lock);bw_share_clear(&config);bw_native_sensitive_clear(&request,sizeof request);return text(out,status,reply);
+    pthread_mutex_unlock(&p->lock);bw_share_clear(&config);bw_share_set_clear(&settings);bw_native_sensitive_clear(&request,sizeof request);return text(out,status,reply);
 }
 static int stop_play(struct bw_native_backend *p,const void *body,size_t size,const char *token,struct bw_native_response *out){
     if(!p->ops.close)return text(out,409,"{\"error\":\"Native session Close is unavailable in this build\"}");
@@ -1665,7 +1839,7 @@ static int setup(struct bw_native_backend *p,const void *body,size_t size,const 
     unsigned difference=0;if(!token||strlen(token)!=32)return text(out,403,"{\"error\":\"Refresh Blackwire before saving connection settings\"}");
     for(unsigned i=0;i<32;i++)difference|=(unsigned char)token[i]^(unsigned char)p->setup_token[i];
     if(difference)return text(out,403,"{\"error\":\"Refresh Blackwire before saving connection settings\"}");
-    struct bw_native_setup_request request;struct bw_share_config old={0};struct bw_setup_generation generation={0};char accepted[192]={0};int status=400;const char *reply="{\"error\":\"Enter a valid PC address, share and sign-in selection\"}";
+    struct bw_native_setup_request request;struct bw_share_set old={0};struct bw_setup_generation generation={0};char accepted[192]={0};int status=400;const char *reply="{\"error\":\"Enter a valid PC address, share and sign-in selection\"}";
     if(bw_native_setup_request_parse(body,size,&request))return text(out,400,reply);
     pthread_mutex_lock(&p->lock);
     if(p->active){status=409;reply="{\"error\":\"Wait for the current library or connection operation\"}";goto done;}
@@ -1674,25 +1848,41 @@ static int setup(struct bw_native_backend *p,const void *body,size_t size,const 
     settings_sync(p);
     if(p->setup_blocked){status=409;reply="{\"error\":\"Refresh the unconfirmed connection before another save\"}";goto done;}
     if(request.revision!=p->settings_revision){status=409;reply="{\"error\":\"Saved settings changed. Refresh before saving\"}";goto done;}
-    int loaded=p->ops.read_settings(p->opaque,&old,&generation);
+    int loaded=settings_set_read(p,&old,&generation);
     if(loaded<0){status=409;reply="{\"error\":\"Private connection settings are linked or unavailable\"}";goto done;}
     settings_adopt(p,loaded,&old,&generation,1);
     if(request.revision!=p->settings_revision){status=409;reply="{\"error\":\"Saved settings changed. Refresh before saving\"}";goto done;}
-    if(request.keep_credentials){
-        if(loaded!=BW_SETUP_VALID||strcmp(request.values.server,old.server)){reply="{\"error\":\"Enter sign-in details when connecting to a different PC\"}";goto done;}
-        memcpy(request.values.user,old.user,sizeof old.user);memcpy(request.values.password,old.password,sizeof old.password);
+    if(request.connections_present){
+        /* The sheet owns the whole list: every connection carries its own
+         * folder selection, and a kept password is resolved by address and
+         * share so a new PC can never inherit another PC's credentials. */
+        for(unsigned i=0;i<request.values.count;i++){
+            if(!request.keep[i])continue;
+            int at=loaded==BW_SETUP_VALID?bw_share_set_find(&old,request.values.conn[i].server,request.values.conn[i].share):-1;
+            if(at<0){reply="{\"error\":\"Enter sign-in details for this PC and shared folder\"}";goto done;}
+            memcpy(request.values.conn[i].user,old.conn[at].user,sizeof request.values.conn[i].user);
+            memcpy(request.values.conn[i].password,old.conn[at].password,sizeof request.values.conn[i].password);
+        }
+    }else{
+        struct bw_share_config *values=&request.values.conn[0];
+        if(request.keep_credentials){
+            if(loaded!=BW_SETUP_VALID||strcmp(values->server,old.conn[0].server)){reply="{\"error\":\"Enter sign-in details when connecting to a different PC\"}";goto done;}
+            memcpy(values->user,old.conn[0].user,sizeof values->user);memcpy(values->password,old.conn[0].password,sizeof values->password);
+        }
+        if(!request.share2_present&&loaded==BW_SETUP_VALID)memcpy(values->share2,old.conn[0].share2,sizeof values->share2);
+        if(!request.roots_present&&loaded==BW_SETUP_VALID){memcpy(values->roots,old.conn[0].roots,sizeof values->roots);values->root_count=old.conn[0].root_count;}
+        if(!request.roots2_present&&loaded==BW_SETUP_VALID){memcpy(values->roots2,old.conn[0].roots2,sizeof values->roots2);values->root2_count=old.conn[0].root2_count;}
     }
-    if(!request.share2_present&&loaded==BW_SETUP_VALID)memcpy(request.values.share2,old.share2,sizeof old.share2);
-    if(!valid_config(&request.values))goto done;
+    if(!bw_native_setup_set_valid(&request.values))goto done;
     if(p->setup_operation==UINT32_MAX){status=503;reply="{\"error\":\"Reopen Blackwire before another connection check\"}";goto done;}
     if(p->joinable){if(pthread_join(p->worker,NULL)){status=503;reply="{\"error\":\"The prior connection worker needs a fresh check\"}";goto done;}p->joinable=0;}
-    p->pending.config=request.values;p->pending.expected=generation;p->pending.unchanged=loaded==BW_SETUP_VALID&&config_equal(&old,&request.values);
+    p->pending.set=request.values;p->pending.expected=generation;p->pending.unchanged=loaded==BW_SETUP_VALID&&set_equal(&old,&request.values);
     if(!p->pending.unchanged&&(p->ops.nonce(p->opaque,p->pending.nonce)||!nonce_valid(p->pending.nonce))){bw_native_sensitive_clear(&p->pending,sizeof p->pending);status=503;reply="{\"error\":\"A private settings transaction could not start\"}";goto done;}
     p->setup_operation++;p->active=1;p->worker_kind=WORK_SETUP;p->setup_phase=SETUP_CHECKING;p->setup_error=SETUP_NO_ERROR;p->phase=BACKEND_SCANNING;p->stale=p->library.catalog.count>0;
     if(worker_start(&p->worker,scan,p)){p->active=0;p->phase=BACKEND_FAILED;p->setup_phase=SETUP_FAILED;p->setup_error=SETUP_START_ERROR;bw_native_sensitive_clear(&p->pending,sizeof p->pending);status=503;reply="{\"error\":\"The connection check could not start\"}";goto done;}
     p->joinable=1;snprintf(accepted,sizeof accepted,"{\"ok\":true,\"pending\":true,\"operation\":%u,\"message\":\"Checking the PC share before saving\"}",p->setup_operation);status=202;reply=accepted;
 done:
-    pthread_mutex_unlock(&p->lock);bw_share_clear(&old);bw_native_sensitive_clear(&request,sizeof request);return text(out,status,reply);
+    pthread_mutex_unlock(&p->lock);bw_share_set_clear(&old);bw_native_sensitive_clear(&request,sizeof request);return text(out,status,reply);
 }
 static int unhex(unsigned char c){if(c>='0'&&c<='9')return c-'0';if(c>='a'&&c<='f')return c-'a'+10;if(c>='A'&&c<='F')return c-'A'+10;return -1;}
 static int cover(struct bw_native_backend *p,const char *query,struct bw_native_response *out){
@@ -1715,10 +1905,98 @@ static int cover(struct bw_native_backend *p,const char *query,struct bw_native_
     }
     pthread_mutex_unlock(&p->lock);return result==1?text(out,404,"{\"error\":\"Cover unavailable\"}"):result;
 }
+/* Read-only folder browser for the settings sheet. Lists the immediate
+ * subfolders of one configured share so the user can select scan roots instead
+ * of having the whole share (and everything under it) scanned. Bounded page,
+ * read-only, same credentials as the saved connection; no writes anywhere. */
+struct browse_page {struct {char name[241];} *items;size_t count,capacity;};
+static int browse_visit(void *opaque,const char *name,const struct bw_source_info *info){
+    struct browse_page *page=opaque;
+    if(!page||!name||!info||!(info->attributes&0x10u)||bw_source_excluded(name))return 0;
+    size_t length=strlen(name);
+    if(!length||length>=sizeof page->items[0].name||page->count==64)return 0;
+    if(page->count==page->capacity){size_t next=page->capacity?page->capacity*2:16;
+        void *items=realloc(page->items,next*sizeof *page->items);if(!items)return -1;page->items=items;page->capacity=next;}
+    memcpy(page->items[page->count].name,name,length+1);page->count++;return 0;
+}
+static int browse(struct bw_native_backend *p,const void *body,size_t size,struct bw_native_response *out){
+    struct bw_native_browse_request request;
+    if(bw_native_browse_request_parse(body,size,&request))
+        return text(out,400,"{\"error\":\"Enter the PC address, shared folder and sign-in details first\"}");
+    pthread_mutex_lock(&p->lock);
+    int busy=p->active||p->control_release_unknown||p->removing.unknown;
+    pthread_mutex_unlock(&p->lock);
+    if(busy){bw_native_sensitive_clear(&request,sizeof request);
+        return text(out,409,"{\"error\":\"Wait for the current library or connection operation\"}");}
+    /* The form's draft credentials are used as typed. A blank password is only
+     * acceptable when the sheet asked to keep the saved one for this PC. */
+    if(request.keep_credentials&&!*request.password){
+        struct bw_share_set saved={0};struct bw_setup_generation generation={0};
+        int loaded=settings_set_read(p,&saved,&generation);
+        int at=loaded==BW_SETUP_VALID?bw_share_set_find(&saved,request.server,request.share):-1;
+        if(at>=0){
+            if(!*request.user)memcpy(request.user,saved.conn[at].user,sizeof request.user);
+            memcpy(request.password,saved.conn[at].password,sizeof request.password);
+        }
+        bw_share_set_clear(&saved);
+        if(!*request.password){bw_native_sensitive_clear(&request,sizeof request);
+            return text(out,401,"{\"error\":\"Enter the Windows password to browse this share\"}");}
+    }
+    char path[BW_MANIFEST_MAX_PATH+1];memcpy(path,request.path,sizeof path);
+    char share[128];memcpy(share,request.share,sizeof share);
+    struct bw_source_smb source={0};double start=now();int result=-1;
+    source.deadline=start<0?0:start+20;
+    source.smb=smb2_init_context();
+    if(!source.smb){bw_native_sensitive_clear(&request,sizeof request);
+        return text(out,503,"{\"error\":\"The share browser could not start\"}");}
+    smb2_set_timeout(source.smb,10);smb2_set_sign(source.smb,1);
+    smb2_set_security_mode(source.smb,SMB2_NEGOTIATE_SIGNING_ENABLED|SMB2_NEGOTIATE_SIGNING_REQUIRED);
+    smb2_set_user(source.smb,request.user);smb2_set_password(source.smb,request.password);
+    result=smb2_connect_share(source.smb,request.server,request.share,request.user);
+    uint32_t status=source.smb?(uint32_t)smb2_get_nterror(source.smb):0;
+    bw_native_sensitive_clear(&request,sizeof request);
+    if(result<0){
+        smb2_destroy_context(source.smb);
+        if(status==UINT32_C(0xc00000cc))return text(out,404,"{\"error\":\"That shared folder was not found on this PC\"}");
+        if(status==UINT32_C(0xc000006d)||status==UINT32_C(0xc000006a)||status==UINT32_C(0xc0000064))
+            return text(out,401,"{\"error\":\"SMB sign-in was refused\"}");
+        if(status==UINT32_C(0xc0000022))return text(out,403,"{\"error\":\"SMB share access was refused\"}");
+        return text(out,502,"{\"error\":\"The shared folder could not be reached\"}");
+    }
+    struct browse_page page={0};
+    result=bw_source_smb_list(&source,path,browse_visit,&page);
+    if(result<0){free(page.items);smb2_destroy_context(source.smb);
+        return text(out,502,"{\"error\":\"The folder list could not be read\"}");}
+    struct bw_json json={.maximum=64u*1024u};
+    bw_json_text(&json,"{\"share\":");bw_json_string(&json,share);
+    bw_json_text(&json,",\"path\":");bw_json_string(&json,path);
+    bw_json_text(&json,",\"parent\":");
+    if(*path){const char *slash=strrchr(path,'/');char parent[BW_MANIFEST_MAX_PATH+1]={0};
+        if(slash&&(size_t)(slash-path)<sizeof parent){memcpy(parent,path,(size_t)(slash-path));bw_json_string(&json,parent);}
+        else bw_json_text(&json,"\"\"");}
+    else bw_json_text(&json,"\"\"");
+    bw_json_text(&json,",\"folders\":[");
+    for(size_t i=0;i<page.count;i++){
+        char child[1024],boot[1152];int n=snprintf(child,sizeof child,"%s%s%s",path,*path?"/":"",page.items[i].name);
+        if(n<0||(size_t)n>=sizeof child)continue;
+        int game=0;struct bw_source_info info;
+        n=snprintf(boot,sizeof boot,"%s/eboot.bin",child);
+        if(n>0&&(size_t)n<sizeof boot&&bw_source_smb_file_info(&source,boot,&info)==BW_SOURCE_FOUND&&info.size)game=1;
+        if(i)bw_json_text(&json,",");
+        bw_json_text(&json,"{\"name\":");bw_json_string(&json,page.items[i].name);
+        bw_json_text(&json,",\"path\":");bw_json_string(&json,child);
+        bw_json_text(&json,game?",\"game\":true}":",\"game\":false}");
+    }
+    bw_json_text(&json,"]}");
+    free(page.items);smb2_destroy_context(source.smb);
+    if(json.bad||!json.bytes){free(json.bytes);return text(out,500,"{\"error\":\"The folder list could not be encoded\"}");}
+    int written=text(out,200,json.bytes);free(json.bytes);return written;
+}
 static int handle_core(struct bw_native_backend *p,const char *owner,const char *method,const char *url,const void *body,size_t size,const char *token,struct bw_native_response *out){
     if(!p||!method||!url||!out||(!body&&size))return -1;memset(out,0,sizeof *out);
     if(!strcmp(method,"GET")&&!strcmp(url,"/api/state")){if(state(p,out))return text(out,503,"{\"error\":\"Library status could not be serialized\"}");return 0;}
     if(!strcmp(method,"GET")&&!strncmp(url,"/cover?",7))return cover(p,url+7,out);
+    if(!strcmp(method,"POST")&&!strcmp(url,"/api/browse"))return browse(p,body,size,out);
     if(!strcmp(method,"POST")&&!strcmp(url,"/api/setup"))return setup(p,body,size,token,out);
     if(!strcmp(method,"POST")&&!strcmp(url,"/api/send"))return owner?send_owned(p,owner,body,size,token,out):send(p,body,size,token,out);
     if(!strcmp(method,"POST")&&!strcmp(url,"/api/uninstall"))return removal_action(p,owner,body,size,token,0,out);

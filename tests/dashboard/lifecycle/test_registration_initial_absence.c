@@ -170,7 +170,7 @@ static void register_pause(void *opaque,unsigned ms){((struct lifecycle_fixture 
 static void register_progress(void *opaque,const char *message){CHECK(opaque==api&&message&&message[0]);}
 static void cached_absent(struct lifecycle_fixture *t,const char *name){init_lifecycle(t,name);t->manual=0;t->source_empty=1;}
 static void normal_register(struct lifecycle_fixture *t,struct bw_register_result *out){
-    struct bw_register_ops ops={t,register_current,register_state,register_post,register_now,register_pause,register_progress};
+    struct bw_register_ops ops={t,register_current,register_state,register_post,register_now,register_pause,register_progress,NULL};
     CHECK(!bw_register_job(t->f.source,&ops,out)&&out->add_attempted==1&&out->add_confirmed==1&&!out->scan_attempted&&out->registered==1&&t->adds==1);
     CHECK(bw_native_registration_state(t->f.data,t->f.apps,t->f.db,&t->f.selected)==BW_REG_MATCH);
 }

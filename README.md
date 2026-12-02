@@ -130,7 +130,7 @@ The direct [release download](https://github.com/XXD3V3L0P3RXX/BlackwireSMB/rele
 
 1. Share the complete extracted library and/or completed supported images using the [folder structure](#pc-folder-structure) above. Give the configured SMB account read access and keep the PC awake.
 2. Load `Blackwire.elf` normally through Payload Manager. Let automatic Media setup finish; see its [waiting/refusal behavior](docs/SETUP.md#automatic-media-shortcut-setup).
-3. Open Blackwire in Media or a LAN browser. Enter the **PC** address, share name, optional second share and SMB account in Settings. Choose **Save and check connection**. Both shares must pass before a two-share configuration replaces saved settings.
+3. Open Blackwire in Media or a LAN browser. In Settings enter the **PC** address, share name and SMB account, then choose **Connect**: the console answers with the folders in that share and you tick the ones that hold games. Choose **Add these folders** to put the share in the list, repeat for any other PC or share (up to eight), then choose **Save shares**. Every configured share must pass before the new list replaces saved settings. A saved share keeps its own address, account and folder selection; **Remove** takes one out of the list before the next save.
 4. Select one game and choose **Send files**. Wait until startup preparation, reader verification and registration finish with **Ready**.
 5. Return to the regular **PS5 Games dashboard** and launch the game's icon. Web **Play** is also available. Keep Blackwire running and the PC/share online throughout play.
 

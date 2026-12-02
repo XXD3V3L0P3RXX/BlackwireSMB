@@ -13,6 +13,9 @@ struct bw_register_ops {
     double (*now)(void *);
     void (*pause)(void *,unsigned);
     void (*progress)(void *,const char *);
+    /* Optional, read-only: 1 when ShadowMount itself has stopped retrying this
+     * title (its per-title retry limit), so further waiting cannot succeed. */
+    int (*abandoned)(void *);
 };
 struct bw_register_result {unsigned add_attempted,add_confirmed,scan_attempted,registered;const char *message;
     /* Distinct changed-state repair, never a retry of an ambiguous install.

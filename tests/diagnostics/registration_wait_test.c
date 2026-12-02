@@ -7,7 +7,7 @@
 static unsigned checks,cases;
 #define C(x) do { checks++; if(!(x)){fprintf(stderr,"case %u line %u: %s\n",cases,__LINE__,#x);exit(1);} } while(0)
 struct fixture { double time,ready,cancel; unsigned present,adds,scans,lists,caps;
-    int conflict,unknown,nan,fail_list,expire_list,cancel_list,fail_scan,fail_add; };
+    int conflict,unknown,nan,fail_list,expire_list,cancel_list,fail_scan,fail_add; double gave_up; unsigned progress; };
 static double clock_now(void *v){struct fixture *f=v;return f->nan?NAN:f->time;}
 static int current(void *v){struct fixture *f=v;return f->cancel>=0&&f->time>=f->cancel;}
 static enum bw_registration_state state(void *v){
@@ -24,10 +24,11 @@ static int post(void *v,enum bw_sm_operation op,const char *root,struct bw_sm_re
     C(0);return -1;
 }
 static void pause_job(void *v,unsigned ms){struct fixture *f=v;C(ms==250);f->time+=(double)ms/1000;C(f->time<1000);}
-static void progress(void *v,const char *message){C(v&&message&&*message);}
-static struct fixture fresh(void){return (struct fixture){.time=100,.ready=101,.cancel=-1,.caps=7};}
+static void progress(void *v,const char *message){C(v&&message&&*message);((struct fixture *)v)->progress++;}
+static int abandoned(void *v){struct fixture *f=v;return f->gave_up>0&&f->time>=f->gave_up;}
+static struct fixture fresh(void){return (struct fixture){.time=100,.ready=101,.cancel=-1,.caps=7,.gave_up=-1};}
 static int run(struct fixture *f,struct bw_register_result *r){
-    cases++;struct bw_register_ops ops={f,current,state,post,clock_now,pause_job,progress};
+    cases++;struct bw_register_ops ops={f,current,state,post,clock_now,pause_job,progress,abandoned};
     int rc=bw_register_job("/data/blackwire/games/Fixture",&ops,r);
     C(f->adds<=1&&f->scans<=1&&r->reattach_attempted==0);return rc;
 }
@@ -48,6 +49,9 @@ int main(void){
     f=fresh();f.unknown=1;C(run(&f,&r)&&!f.adds&&!f.scans&&!strcmp(r.cause,"registration_state_unknown"));
     f=fresh();f.cancel=170;f.ready=200;C(run(&f,&r)&&f.adds==1&&!strcmp(r.cause,"registration_current_changed"));
     f=fresh();f.present=1;f.fail_scan=1;f.ready=195;C(!run(&f,&r)&&f.scans==1&&!f.adds); /* read-only resolution, no replay */
+    /* ShadowMount gave up on the title: refuse at once instead of waiting 180 s. */
+    f=fresh();f.ready=1000;f.gave_up=120;C(run(&f,&r)&&!r.registered&&f.adds==1&&!strcmp(r.cause,"registration_shadowmount_gave_up")&&f.time<121&&strstr(r.message,"retry limit"));
+    f=fresh();f.ready=150;f.gave_up=-1;C(!run(&f,&r)&&f.progress>=10); /* waiting reports progress every 5 s */
     f=fresh();f.fail_add=1;C(run(&f,&r)&&f.adds==1&&!f.scans&&!r.registered);
     printf("{\"passed\":true,\"cases\":%u,\"checks\":%u,\"actualJobCompiled\":true,\"consoleContacted\":false}\n",cases,checks);return 0;
 }

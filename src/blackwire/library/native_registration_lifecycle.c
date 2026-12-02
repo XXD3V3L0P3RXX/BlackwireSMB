@@ -469,6 +469,17 @@ int bw_nrl_begin(const struct bw_nrl_request *q,struct bw_nrl_owner **out,struct
     enum bw_registration_state after=bw_native_registration_observe(p->roots[0],p->roots[1],p->roots[2],&p->selection,&observed_after);observations|=2;
     if(before!=after){observation_refused=observation_changed=1;goto done;}
     if(nrl_current(p))goto done;
+    if(before==BW_REG_ABSENT&&p->owned){
+        /* Our committed registration is gone from the PS5 entirely (for
+         * example removed from the dashboard). Record that verified absence
+         * on the old owner, then register like a first setup below. */
+        struct bw_nrc_ops ops=nrl_ops(p);p->initial_absence=1;
+        int recorded=bw_nrc_record_absent(&p->request.environment,p->selection.title,p->registration_run,&ops,r);
+        p->initial_absence=0;
+        if(recorded||r->state!=BW_NRC_ABSENT){if(recorded==BW_NRC_RELEASE_UNCONFIRMED)p->release_unknown=1;goto explicit_failure;}
+        p->owned=0;memset(p->registration_run,0,sizeof p->registration_run);
+        if(nrl_current(p)||bw_native_registration_observe(p->roots[0],p->roots[1],p->roots[2],&p->selection,&observed_after)!=BW_REG_ABSENT)goto done;
+    }
     if(before==BW_REG_MATCH||before==BW_REG_PENDING){
         if(p->owned&&before!=BW_REG_MATCH){observation_refused=1;goto done;}
         nrl_result(r,p->owned?BW_NRC_OWNED:BW_NRC_UNOWNED,p->owned?"Previously committed exact registration retained.":"Preexisting registration remains unowned.",0);

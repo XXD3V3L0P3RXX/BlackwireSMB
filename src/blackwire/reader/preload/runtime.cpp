@@ -141,9 +141,7 @@ struct Input {
 // BP_INPUT_DIAGNOSTIC_END
 // BP_HOME_ADMISSION_BEGIN
 using HomeNotice=int(*)(int,void*,size_t,int);
-using HomeExit=void(*)(int);
 static HomeNotice home_notice{};
-static HomeExit home_exit{};
 static bool private_inputs_for_launch(Input& map){
     const char *paths[]={"/app0/fakelib2/blackwire-reader.selection","/app0/fakelib2/blackwire-reader.share"};
     unsigned absent=0;bool valid=true;
@@ -163,8 +161,7 @@ static bool private_inputs_for_launch(Input& map){
     home_start.deadline=at+20000000u;home_start.last=at;
     // Existing provider/handle resolver; no dependency load or HookLock here.
     home_notice=reinterpret_cast<HomeNotice>(amprResolveLibkernelFunction("sceKernelSendNotificationRequest"));
-    home_exit=reinterpret_cast<HomeExit>(amprResolveLibkernelFunction("_exit"));
-    if(!home_notice||!home_exit)return input_fail(0,18,-1,0,0,(home_notice?1u:0u)|(home_exit?2u:0u),3);
+    if(!home_notice)return input_fail(0,18,-1,0,0,0,1);
     if(!map.stable()||!home_window(0))return false;
     uint8_t hash[32]{};bw_home_client_map_sha256(map.bytes,map.size,hash);
     int result=!home_window(0)?-1:bw_home_client_claim((int32_t)getpid(),hash,home_start.deadline,home_start.run);
@@ -242,13 +239,11 @@ int bp_home_startup_failure(int released){
         "Blackwire could not prepare this launch. Start Blackwire, check its status, then try again.";
     size_t size=std::strlen(message);std::memcpy(notification.message,message,size+1);
     int notice=home_notice?home_notice(0,&notification,sizeof notification,0):-1;
-    sce::Ampr::Emu::kernelDebugLogf("[BWREAD_HOME1] event=startup-refused released=%d inputsReleased=%u notification=%d exitResolved=%u",
-        released,home_start.inputs_released?1u:0u,notice,home_exit?1u:0u);
-    if(released||!home_start.inputs_released||!home_exit)return -1;
-    // Kernel own-process exit only, after unpatched state was discharged.
-    // A returned or unresolved call is not reported as a successful close.
-    home_exit(0);
-    sce::Ampr::Emu::kernelDebugLogf("[BWREAD_HOME1] event=own-exit-returned");
+    sce::Ampr::Emu::kernelDebugLogf("[BWREAD_HOME1] event=startup-refused released=%d inputsReleased=%u notification=%d",
+        released,home_start.inputs_released?1u:0u,notice);
+    // Never call libkernel _exit here: a title may not issue SYS_exit itself
+    // (libkernel +0x3a0, mov eax,1; syscall) and the kernel answers with
+    // SIGSYS / CE-108255-1. Refusing module_start lets the loader end the title.
     return -1;
 }
 void bp_init_report(unsigned phase,int64_t result){

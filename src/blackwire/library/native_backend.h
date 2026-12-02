@@ -27,6 +27,10 @@ struct bw_native_library {
     uint32_t requests,entries;
     uint64_t content_bytes;
     struct bw_native_check_failure failure;
+    /* 1-based connection that produced failure; 0 when none did. The failure
+     * names the connection by its display label, so it cannot be matched back
+     * to a connection by share name. */
+    unsigned failure_connection;
 };
 struct bw_native_prepare_selection {
     /* Controller-owned typed selection. Actual outer image metadata is a
@@ -57,6 +61,13 @@ struct bw_native_backend_ops {
     int (*discover)(void *,struct bw_share_config *,struct bw_native_library *);
     int (*read_settings)(void *,struct bw_share_config *,struct bw_setup_generation *);
     int (*save_settings)(void *,const struct bw_share_config *,const struct bw_setup_generation *,const char *,int (*)(void *),void *,struct bw_setup_saved *);
+    /* Multi-connection forms of the four operations above. Production leaves
+     * them NULL so the resident defaults are used; an injected single-connection
+     * op is adapted into a one-connection set instead of being ignored. */
+    int (*load_set)(void *,struct bw_share_set *);
+    int (*discover_set)(void *,struct bw_share_set *,struct bw_native_library *);
+    int (*read_set)(void *,struct bw_share_set *,struct bw_setup_generation *);
+    int (*save_set)(void *,const struct bw_share_set *,const struct bw_setup_generation *,const char *,int (*)(void *),void *,struct bw_setup_saved *);
     int (*idle)(void *);
     int (*nonce)(void *,char[33]);
     int (*prepare)(void *,struct bw_share_config *,const struct bw_native_prepare_selection *,int (*)(void *),void *,bw_source_observer_fn,void *,struct bw_native_prepared *);

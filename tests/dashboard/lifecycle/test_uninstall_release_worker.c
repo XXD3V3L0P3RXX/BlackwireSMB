@@ -76,7 +76,7 @@ static int oa_nonce(void *opaque,char out[33]){struct owner_admission_context *p
 static int oa_prepare(void *opaque,struct bw_share_config *config,const struct bw_native_prepare_selection *selection,
     int (*guard)(void *),void *owner,bw_source_observer_fn observer,void *progress,struct bw_native_prepared *out){
     struct owner_admission_context *p=opaque;(void)observer;(void)progress;(void)out;
-    RCHECK(config_equal(config,&p->config)&&!memcmp(&selection->identity,&p->selected,sizeof p->selected)&&guard&&!guard(owner));
+    RCHECK(connection_equal(config,&p->config)&&!memcmp(&selection->identity,&p->selected,sizeof p->selected)&&guard&&!guard(owner));
     p->prepare_calls++;return BW_SEND_FAILED; /* Admission proved; no fixture copy or fabricated Ready. */
 }
 void bw_test_send_owner_admission(const struct bw_game_uninstall_request *original){
@@ -136,6 +136,8 @@ void bw_test_send_owner_admission(const struct bw_game_uninstall_request *origin
         p->jobs=bw_native_jobs_create();p->library.catalog.items=calloc(1,sizeof *p->library.catalog.items);p->library.prepared=calloc(1,sizeof *p->library.prepared);
         RCHECK(p->jobs&&p->library.catalog.items&&p->library.prepared);p->library.catalog.count=p->library.catalog.capacity=1;
         struct bw_catalog_item *item=p->library.catalog.items;strcpy(item->source,(mode==3||mode==6)?"Fixture Alternative":"Fixture");strcpy(item->title_id,selected.title);item->state=BW_CATALOG_FOLDER;
+        /* Catalog items name the configured share they were scanned from. */
+        strcpy(item->source_share,context.config.share);
         RCHECK(!bw_source_catalog_binding(&context.selected,&context.config,item));if(mode!=3&&mode!=6)RCHECK(!memcmp(&context.selected,&original->identity,sizeof context.selected));
         char body[2048];int n=snprintf(body,sizeof body,"{\"name\":\"%s\",\"sourceBinding\":\"%s\",\"libraryGeneration\":5,\"settingsRevision\":2}",item->source,context.selected.binding.game);RCHECK(n>0&&(size_t)n<sizeof body);
         backend_data_root=data;registration_environment=environment;
@@ -212,7 +214,7 @@ static void setup_late_checks(void){
     p->phase=BACKEND_READY;p->settings_revision=2;strcpy(p->setup_token,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");setup_checkpoint=p;
     struct bw_share_config before=release_config;unsigned saves=setup_saves,discovers=setup_discovers;
     RCHECK(setup_post(p,"FixtureShare-Checkpoint")==202&&p->joinable);RCHECK(!pthread_join(p->worker,NULL));p->joinable=0;
-    RCHECK(setup_discovers==discovers+1&&setup_saves==saves&&config_equal(&before,&release_config)&&p->control_release_unknown&&!p->active);
+    RCHECK(setup_discovers==discovers+1&&setup_saves==saves&&connection_equal(&before,&release_config)&&p->control_release_unknown&&!p->active);
     setup_editable(p,0);RCHECK(setup_post(p,"FixtureShare-Checkpoint")==409&&setup_saves==saves);setup_checkpoint=NULL;
     RCHECK(!bw_native_jobs_destroy(p->jobs));RCHECK(!pthread_mutex_destroy(&p->dispatch_lock)&&!pthread_mutex_destroy(&p->lock));free(p);
 }
