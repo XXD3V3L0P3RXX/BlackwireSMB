@@ -332,6 +332,24 @@ int bw_nrc_reconcile(const struct bw_nrc_environment *e,const char title[10],con
 done:
     if(context_close(&c))rc=-1;free(record);free(wire);if(rc<0)result(r,BW_NRC_UNKNOWN,"ownership_or_missing_source_observation_unknown",rc);pthread_mutex_unlock(&nrc_lock);return rc;
 }
+int bw_nrc_record_absent(const struct bw_nrc_environment *e,const char title[10],const char run[33],const struct bw_nrc_ops *ops,struct bw_nrc_result *r){
+    if(r)memset(r,0,sizeof *r);if(!r||!title_valid(title)||!run_valid(run)||!ops_valid(ops,0)||pthread_mutex_lock(&nrc_lock))return -1;
+    int rc=-1;struct context c;context_init(&c);c.projection_guard=ops->current;c.projection_opaque=ops->opaque;struct record *record=calloc(1,sizeof *record);unsigned char *wire=malloc(NRC_WIRE);char name[96];
+    if(!record||!wire||!e||!e->data_root)goto done;
+    if(current(ops,NULL)||context_base(&c,e)||ledger_open(&c,0,ops,NULL))goto done;
+    if(leaf(name,title,run,"owner")||read_exact(&c,name,wire,NRC_WIRE)||decode(record,&c,wire,title,run)||record_anchors(&c,record)||current(ops,&record->subject))goto done;
+    unsigned char expected[NRC_MARKER];marker(expected,"BWROCR01",wire+NRC_HASH_AT,&record->subject);if(leaf(name,title,run,"retire"))goto done;
+    int retiring=marker_read(&c,name,expected);if(retiring<0)goto done;
+    if(!retiring){rc=result(r,BW_NRC_PENDING,"transient_retirement_requires_its_separate_observer",-1);goto done;}
+    marker(expected,"BWROCA01",wire+NRC_HASH_AT,&record->subject);if(leaf(name,title,run,"absent"))goto done;
+    int status=marker_read(&c,name,expected);if(status<0)goto done;
+    if(!status){rc=result(r,BW_NRC_ABSENT,"prior_lifecycle_absence_already_verified",0);goto done;}
+    if(app_absent(&c,record)||current(ops,&record->subject)||app_absent(&c,record)||current(ops,&record->subject))goto done;
+    if(write_new(&c,name,expected,sizeof expected,ops,&record->subject))goto done;
+    rc=result(r,BW_NRC_ABSENT,"owned_registration_absent_twice_recorded",0);
+done:
+    if(context_close(&c))rc=-1;free(record);free(wire);if(rc<0&&!r->reason)result(r,BW_NRC_UNKNOWN,"owned_registration_absence_unconfirmed",rc);pthread_mutex_unlock(&nrc_lock);return rc;
+}
 static int candidate_order(const void *a,const void *b){const struct bw_nrc_candidate *x=a,*y=b;unsigned xp=x->pending||x->retiring,yp=y->pending||y->retiring;if(xp!=yp)return xp?-1:1;int n=strcmp(x->subject.title,y->subject.title);return n?n:strcmp(x->subject.run,y->subject.run);}
 static int parse_name(const char *name,char title[10],char run[33],const char **suffix){
     size_t n=strnlen(name,96);if(n<46||n>=96||name[9]!='.'||name[42]!='.')return -1;memcpy(title,name,9);title[9]=0;memcpy(run,name+10,32);run[32]=0;

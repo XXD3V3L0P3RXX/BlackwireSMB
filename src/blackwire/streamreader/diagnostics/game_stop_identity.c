@@ -3,7 +3,7 @@
 static uint32_t le32(const unsigned char *p) { return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24); }
 static uint64_t le64(const unsigned char *p) { return (uint64_t)le32(p)|((uint64_t)le32(p+4)<<32); }
 int bw_stop_identity_parse(const void *raw,size_t size,uint32_t firmware,int32_t pid,struct bw_stop_identity *out) {
-    if (!raw || !out || size!=BW_STOP_PROFILE_RECORD || firmware!=BW_STOP_PROFILE_FW || pid<=1) return -1;
+    if (!raw || !out || size!=BW_STOP_PROFILE_RECORD || !bw_stop_profile_fw_ok(firmware) || pid<=1) return -1;
     const unsigned char *p=raw;
     if (le32(p)!=BW_STOP_PROFILE_RECORD || le32(p+4)!=0 || le32(p+72)!=(uint32_t)pid || !memchr(p+447,0,20)) return -1;
     uint64_t sec=le64(p+336),usec=le64(p+344);

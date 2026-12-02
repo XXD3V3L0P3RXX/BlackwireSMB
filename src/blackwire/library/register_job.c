@@ -1,4 +1,5 @@
 #include "register_job.h"
+#include <stdio.h>
 #include <string.h>
 static int current(const struct bw_register_ops *o,struct bw_register_result *r,double deadline){
     double t=o->now(o->opaque);int changed=o->current(o->opaque);
@@ -75,7 +76,7 @@ int bw_register_job(const char *root,const struct bw_register_ops *o,struct bw_r
          * explicit scan. A lost response never causes another mutation. */
         (void)o->post(o->opaque,BW_SM_SCAN,root,&reply);
     }
-    double matched_since=-1,retained_since=-1;
+    double matched_since=-1,retained_since=-1,announced=start;
     while(!current(o,r,deadline)){
         state=o->state(o->opaque);if(acceptable(r,state,publication_wait))return -1;
         unsigned present=0;if(manual_presence(root,o,r,deadline,&present))return -1;
@@ -108,6 +109,10 @@ int bw_register_job(const char *root,const struct bw_register_ops *o,struct bw_r
             }
         }else{
             matched_since=retained_since=-1;
+            if(o->abandoned&&o->abandoned(o->opaque)){r->cause="registration_shadowmount_gave_up";
+                r->message="ShadowMount stopped retrying this title (its retry limit was reached). Restart ShadowMount or the PS5, then run Finish setup again. Startup files were kept.";return -1;}
+            if(checked-announced>=5){announced=checked;char line[128];
+                snprintf(line,sizeof line,"Waiting for ShadowMount to register this game (%.0f of %u s).",checked-start,BW_REGISTER_WAIT_SECONDS);o->progress(o->opaque,line);}
             if(!present&&!r->add_confirmed){r->message="The unconfirmed registration lost its source path; no add was repeated.";return -1;}
             if(!present&&r->reattach_attempted){r->message="The source remains absent after one reattachment; no add was repeated.";return -1;}
         }

@@ -197,6 +197,35 @@ static int queue(struct scan *p,const struct candidate *c){
         if(!next)return fail(p->catalog,"catalog_allocation_failed");p->pending=next;p->capacity=n;}
     p->pending[p->count++]=*c;return 0;
 }
+/* Examine one candidate folder. Returns 1 when it was admitted as a game
+ * folder, 0 when it is not a game folder (the caller may descend into it) and
+ * -1 on a scan failure. Startup metadata is bounded; bulk data is not read. */
+static int exam_folder(struct scan *p,const char *source,const char *name,unsigned depth){
+    struct bw_source_catalog *out=p->catalog;
+    struct candidate c={0};c.depth=depth;
+    size_t length=strlen(source),name_length=strlen(name);
+    if(length>=sizeof c.source||name_length>=sizeof c.name)return fail(out,"catalog_source_path_limit");
+    memcpy(c.source,source,length+1);memcpy(c.name,name,name_length+1);
+    char path[1280];struct bw_source_info boot;
+    int n=snprintf(path,sizeof path,"%s/eboot.bin",c.source);if(n<0||(size_t)n>=sizeof path)return fail(out,"catalog_source_path_limit");
+    int status=bw_source_smb_file_info(p->source,path,&boot);
+    if(status<0)return fail(out,p->source->error?p->source->error:"catalog_source_failed");
+    if(status==BW_SOURCE_MISSING)return 0;
+    struct bw_catalog_item *e=item(out,&c);if(!e)return -1;
+    if(status||!boot.size||boot.size>UINT64_C(2147483648)){e->state=BW_CATALOG_BLOCKED;return 1;}
+    e->boot=boot;
+    n=snprintf(path,sizeof path,"%s/sce_sys/param.json",c.source);if(n<0||(size_t)n>=sizeof path)return fail(out,"catalog_source_path_limit");
+    void *json=NULL;size_t size=0;
+    status=bw_source_smb_small_file(p->source,path,BW_SOURCE_PARAM_LIMIT,&json,&size,&e->param);
+    if(status<0){free(json);return fail(out,p->source->error?p->source->error:"catalog_source_failed");}
+    if(status||bw_source_param_metadata(json,size,e->title_id,e->title,sizeof e->title)){e->state=BW_CATALOG_BAD_PARAM;free(json);return 1;}
+    free(json);e->state=BW_CATALOG_FOLDER;
+    n=snprintf(path,sizeof path,"%s/sce_sys/icon0.png",c.source);if(n<0||(size_t)n>=sizeof path)return fail(out,"catalog_source_path_limit");
+    status=bw_source_smb_file_info(p->source,path,&e->icon);
+    if(status<0)return fail(out,p->source->error?p->source->error:"catalog_source_failed");
+    e->cover=!status&&e->icon.size&&e->icon.size<=BW_SOURCE_SMALL_FILE_LIMIT;
+    return 1;
+}
 static int visit(void *opaque,const char *name,const struct bw_source_info *info){
     struct scan *p=opaque;struct bw_source_catalog *out=p->catalog;
     if(++out->entries>16384)return fail(out,"catalog_library_entry_limit");
@@ -211,49 +240,59 @@ static int visit(void *opaque,const char *name,const struct bw_source_info *info
         else out->skipped++;
         return 0;
     }
-    char path[1280];struct bw_source_info boot;
-    n=snprintf(path,sizeof path,"%s/eboot.bin",c.source);if(n<0||(size_t)n>=sizeof path)return fail(out,"catalog_source_path_limit");
-    int status=bw_source_smb_file_info(p->source,path,&boot);
-    if(status<0)return fail(out,p->source->error?p->source->error:"catalog_source_failed");
-    if(status==BW_SOURCE_MISSING){
-        if(c.depth>=BW_CATALOG_MAX_DEPTH){out->unsearched++;return 0;}
-        return queue(p,&c);
-    }
-    struct bw_catalog_item *e=item(out,&c);if(!e)return -1;
-    if(status||!boot.size||boot.size>UINT64_C(2147483648)){e->state=BW_CATALOG_BLOCKED;return 0;}
-    e->boot=boot;
-    n=snprintf(path,sizeof path,"%s/sce_sys/param.json",c.source);if(n<0||(size_t)n>=sizeof path)return fail(out,"catalog_source_path_limit");
-    void *json=NULL;size_t size=0;
-    status=bw_source_smb_small_file(p->source,path,BW_SOURCE_PARAM_LIMIT,&json,&size,&e->param);
-    if(status<0){free(json);return fail(out,p->source->error?p->source->error:"catalog_source_failed");}
-    if(status||bw_source_param_metadata(json,size,e->title_id,e->title,sizeof e->title)){e->state=BW_CATALOG_BAD_PARAM;free(json);return 0;}
-    free(json);e->state=BW_CATALOG_FOLDER;
-    n=snprintf(path,sizeof path,"%s/sce_sys/icon0.png",c.source);if(n<0||(size_t)n>=sizeof path)return fail(out,"catalog_source_path_limit");
-    status=bw_source_smb_file_info(p->source,path,&e->icon);
-    if(status<0)return fail(out,p->source->error?p->source->error:"catalog_source_failed");
-    e->cover=!status&&e->icon.size&&e->icon.size<=BW_SOURCE_SMALL_FILE_LIMIT;
-    return 0;
+    int folder=exam_folder(p,c.source,c.name,c.depth);
+    if(folder<0)return -1;
+    if(folder)return 0;
+    if(c.depth>=BW_CATALOG_MAX_DEPTH){out->unsearched++;return 0;}
+    return queue(p,&c);
 }
 static int compare(const void *a,const void *b){
     const unsigned char *x=(const unsigned char *)((const struct bw_catalog_item *)a)->source,*y=(const unsigned char *)((const struct bw_catalog_item *)b)->source;
     while(*x&&*y){unsigned l=*x++,r=*y++;if(l>='A'&&l<='Z')l+=32;if(r>='A'&&r<='Z')r+=32;if(l!=r)return l<r?-1:1;}
     return *x?1:*y?-1:0;
 }
-int bw_source_catalog_scan(struct bw_source_smb *source,struct bw_source_catalog *out){
-    if(!source||!out)return -1;
-    memset(out,0,sizeof *out);struct scan scan={.source=source,.catalog=out,.relative=""};
-    int bad=bw_source_smb_list(source,"",visit,&scan);out->collections=1;
+/* Scan one selected folder, or the share root when root is empty. A selected
+ * folder that is itself a game folder is admitted once and never descended. */
+static int scan_root(struct bw_source_smb *source,struct bw_source_catalog *out,const char *root,unsigned budget){
+    struct scan scan={.source=source,.catalog=out,.relative=root?root:"",.depth=0};
+    if(++out->collections>budget)return fail(out,"catalog_collection_limit");
+    if(root&&*root){
+        const char *name=strrchr(root,'/');name=name?name+1:root;
+        int folder=exam_folder(&scan,root,name,0);
+        if(folder<0)return -1;
+        if(folder)return 0;
+    }
+    int bad=bw_source_smb_list(source,scan.relative,visit,&scan);
     for(size_t i=0;!bad&&i<scan.count;i++){
         /* visit() may grow pending; do not retain a pointer into that array. */
         struct candidate c=scan.pending[i];scan.relative=c.source;scan.depth=c.depth+1;
-        if(++out->collections>BW_CATALOG_MAX_COLLECTIONS){bad=fail(out,"catalog_collection_limit");break;}
+        if(++out->collections>budget){bad=fail(out,"catalog_collection_limit");break;}
         bad=bw_source_smb_list(source,c.source,visit,&scan);
     }
     free(scan.pending);
+    return bad;
+}
+int bw_source_catalog_scan_roots(struct bw_source_smb *source,struct bw_source_catalog *out,const char *const *roots,unsigned count){
+    if(!source||!out||(count&&!roots))return -1;
+    memset(out,0,sizeof *out);
+    int bad=0;
+    /* A whole-share scan stays under the historical bound. A folder the user
+     * selected is scanned on its own, so it gets the wider bound: a games
+     * folder with hundreds of per-game subfolders is a normal selection, and
+     * the entry budget still bounds the work. */
+    unsigned budget=count?BW_CATALOG_ROOT_COLLECTIONS:BW_CATALOG_MAX_COLLECTIONS;
+    if(!count)bad=scan_root(source,out,"",budget);
+    for(unsigned i=0;!bad&&i<count;i++){
+        if(!roots[i]||!bw_share_root_valid(roots[i])){bad=fail(out,"catalog_source_invalid_root");break;}
+        bad=scan_root(source,out,roots[i],budget);
+    }
     if(bad){if(!out->error)fail(out,source->error?source->error:"catalog_source_failed");return -1;}
     if(out->count>1)qsort(out->items,out->count,sizeof *out->items,compare);
     for(size_t i=1;i<out->count;i++)if(!compare(&out->items[i-1],&out->items[i]))return fail(out,"catalog_source_case_collision");
     return 0;
+}
+int bw_source_catalog_scan(struct bw_source_smb *source,struct bw_source_catalog *out){
+    return bw_source_catalog_scan_roots(source,out,NULL,0);
 }
 void bw_source_catalog_destroy(struct bw_source_catalog *p){if(p){free(p->items);memset(p,0,sizeof *p);}}
 struct json {char *bytes;size_t size,capacity;int bad;};

@@ -43,7 +43,124 @@ static int number(struct parser *p,uint32_t *out){
     }
     if(p->at-start>1&&p->bytes[start]=='0')return -1;*out=value;return 0;
 }
+static int root_same(const char *a,const char *b){
+    while(*a&&*b){unsigned x=(unsigned char)*a++,y=(unsigned char)*b++;if(x>='A'&&x<='Z')x+=32;if(y>='A'&&y<='Z')y+=32;if(x!=y)return 0;}
+    return !*a&&!*b;
+}
+/* Flat array of selected share-relative folders. Every entry is structurally
+ * validated here so a later scan never receives an absolute or traversing
+ * path, and a case-insensitive duplicate is refused before it can collide in
+ * the catalogue. */
+static int roots_array(struct parser *p,char (*roots)[BW_SHARE_ROOT_MAX],unsigned *count){
+    space(p);if(p->at>=p->size||p->bytes[p->at++]!='[')return -1;
+    space(p);if(p->at<p->size&&p->bytes[p->at]==']'){p->at++;*count=0;return 0;}
+    for(;;){
+        char value[BW_SHARE_ROOT_MAX];
+        if(string(p,value,sizeof value)||!bw_share_root_valid(value)||*count==BW_SHARE_MAX_ROOTS)return -1;
+        for(unsigned i=0;i<*count;i++)if(root_same(value,roots[i]))return -1;
+        memcpy(roots[*count],value,sizeof value);(*count)++;
+        space(p);if(p->at>=p->size)return -1;unsigned c=p->bytes[p->at++];if(c==']')return 0;if(c!=',')return -1;
+    }
+}
+/* One object inside connections[]. Every field is explicit except the password,
+ * which may be kept from the saved connection with that address and share. */
+static int connection_object(struct parser *p,struct bw_share_config *out,unsigned *keep){
+    space(p);if(p->at>=p->size||p->bytes[p->at++]!='{')return -1;
+    unsigned seen=0;
+    for(;;){
+        space(p);char key[32];if(string(p,key,sizeof key))return -1;space(p);
+        if(p->at==p->size||p->bytes[p->at++]!=':')return -1;space(p);
+        unsigned bit=0;char *target=NULL;size_t capacity=0;
+        if(!strcmp(key,"server")){bit=1;target=out->server;capacity=sizeof out->server;}
+        else if(!strcmp(key,"share")){bit=2;target=out->share;capacity=sizeof out->share;}
+        else if(!strcmp(key,"smbUser")){bit=4;target=out->user;capacity=sizeof out->user;}
+        else if(!strcmp(key,"smbPassword")){bit=8;target=out->password;capacity=sizeof out->password;}
+        else if(!strcmp(key,"roots")){bit=16;}
+        else if(!strcmp(key,"keepCredentials"))bit=32;
+        else return -1;
+        if(seen&bit)return -1;seen|=bit;
+        if(bit==16){if(roots_array(p,out->roots,&out->root_count))return -1;}
+        else if(target){if(string(p,target,capacity))return -1;}
+        else if(p->size-p->at>=4&&!memcmp(p->bytes+p->at,"true",4)){*keep=1;p->at+=4;}
+        else if(p->size-p->at>=5&&!memcmp(p->bytes+p->at,"false",5)){*keep=0;p->at+=5;}
+        else return -1;
+        space(p);if(p->at>=p->size)return -1;unsigned c=p->bytes[p->at++];
+        if(c=='}')break;if(c!=',')return -1;
+    }
+    if((seen&7)!=7||!*out->server||!*out->share)return -1;
+    if(strpbrk(out->server,"/\\"))return -1;
+    if(strpbrk(out->share,"/:\\"))return -1;
+    /* A kept password is resolved against the saved connection for exactly this
+     * address and share, so an empty one is only acceptable there. Sending both
+     * a password and the keep flag would leave two answers to one question. */
+    if(*keep)return (seen&8)?-1:0;
+    if(!(seen&8)||!*out->password)return -1;
+    return 0;
+}
+static int connections_array(struct parser *p,struct bw_native_setup_request *out){
+    space(p);if(p->at>=p->size||p->bytes[p->at++]!='[')return -1;
+    space(p);if(p->at<p->size&&p->bytes[p->at]==']')return -1;
+    for(;;){
+        if(out->values.count==BW_SHARE_MAX_CONNECTIONS)return -1;
+        struct bw_share_config *conn=&out->values.conn[out->values.count];
+        unsigned keep=0;
+        if(connection_object(p,conn,&keep))return -1;
+        out->keep[out->values.count]=keep;
+        out->values.count++;
+        space(p);if(p->at>=p->size)return -1;unsigned c=p->bytes[p->at++];
+        if(c==']')return 0;if(c!=',')return -1;
+    }
+}
 int bw_native_setup_request_parse(const void *bytes,size_t size,struct bw_native_setup_request *out){
+    if(!out)return -1;memset(out,0,sizeof *out);
+    if(!bytes||!size||size>BW_SHARE_SET_MAX||memchr(bytes,0,size))return -1;
+    struct parser p={bytes,size,0};unsigned seen=0;space(&p);if(p.at==size||p.bytes[p.at++]!='{')goto bad;
+    space(&p);if(p.at<size&&p.bytes[p.at]=='}')goto bad;
+    for(;;){
+        char key[32];if(string(&p,key,sizeof key))goto bad;space(&p);if(p.at==size||p.bytes[p.at++]!=':')goto bad;space(&p);
+        unsigned bit=0;char *target=NULL;size_t capacity=0;
+        if(!strcmp(key,"connections"))bit=512;
+        else if(!strcmp(key,"server")){bit=1;target=out->values.conn[0].server;capacity=sizeof out->values.conn[0].server;}
+        else if(!strcmp(key,"share")){bit=2;target=out->values.conn[0].share;capacity=sizeof out->values.conn[0].share;}
+        else if(!strcmp(key,"share2")){bit=64;target=out->values.conn[0].share2;capacity=sizeof out->values.conn[0].share2;out->share2_present=1;}
+        else if(!strcmp(key,"roots")){bit=128;if(seen&bit)goto bad;out->roots_present=1;if(roots_array(&p,out->values.conn[0].roots,&out->values.conn[0].root_count))goto bad;}
+        else if(!strcmp(key,"roots2")){bit=256;if(seen&bit)goto bad;out->roots2_present=1;if(roots_array(&p,out->values.conn[0].roots2,&out->values.conn[0].root2_count))goto bad;}
+        else if(!strcmp(key,"smbUser")){bit=4;target=out->values.conn[0].user;capacity=sizeof out->values.conn[0].user;}
+        else if(!strcmp(key,"smbPassword")){bit=8;target=out->values.conn[0].password;capacity=sizeof out->values.conn[0].password;}
+        else if(!strcmp(key,"revision"))bit=16;else if(!strcmp(key,"keepCredentials"))bit=32;else goto bad;
+        if(seen&bit)goto bad;seen|=bit;
+        if(bit==512){out->connections_present=1;if(connections_array(&p,out))goto bad;goto separator;}
+        if(bit==128||bit==256)goto separator;
+        if(target){if(string(&p,target,capacity))goto bad;}
+        else if(bit==16){if(number(&p,&out->revision))goto bad;}
+        else if(p.size-p.at>=4&&!memcmp(p.bytes+p.at,"true",4)){out->keep_credentials=1;p.at+=4;}
+        else if(p.size-p.at>=5&&!memcmp(p.bytes+p.at,"false",5)){out->keep_credentials=0;p.at+=5;}
+        else goto bad;
+separator:
+        space(&p);if(p.at==size)goto bad;unsigned c=p.bytes[p.at++];if(c=='}')break;if(c!=',')goto bad;space(&p);
+    }
+    space(&p);
+    if(p.at!=size||(seen&16)!=16||!out->revision)goto bad;
+    if(out->connections_present){
+        /* The connections form owns its own shape: mixing the legacy flat keys
+         * would leave two competing definitions of the first connection. */
+        if(seen!=(16u|512u)||!out->values.count)goto bad;
+        for(unsigned i=0;i<out->values.count;i++)
+            for(unsigned j=i+1;j<out->values.count;j++){
+                const char *a_server=out->values.conn[i].server,*b_server=out->values.conn[j].server;
+                if(root_same(a_server,b_server)&&root_same(out->values.conn[i].share,out->values.conn[j].share))goto bad;
+            }
+        return 0;
+    }
+    out->values.count=1;
+    if((seen&51)!=51||!*out->values.conn[0].server||!*out->values.conn[0].share||
+       strpbrk(out->values.conn[0].server,"/\\")||strpbrk(out->values.conn[0].share,"/\\:")||strpbrk(out->values.conn[0].share2,"/\\:")||
+       (out->keep_credentials?(seen&12)!=0:(seen&12)!=12)||(out->values.conn[0].root2_count&&!*out->values.conn[0].share2))goto bad;
+    return 0;
+bad:
+    bw_native_sensitive_clear(out,sizeof *out);return -1;
+}
+int bw_native_browse_request_parse(const void *bytes,size_t size,struct bw_native_browse_request *out){
     if(!out)return -1;memset(out,0,sizeof *out);
     if(!bytes||!size||size>4096||memchr(bytes,0,size))return -1;
     struct parser p={bytes,size,0};unsigned seen=0;space(&p);if(p.at==size||p.bytes[p.at++]!='{')goto bad;
@@ -51,23 +168,25 @@ int bw_native_setup_request_parse(const void *bytes,size_t size,struct bw_native
     for(;;){
         char key[32];if(string(&p,key,sizeof key))goto bad;space(&p);if(p.at==size||p.bytes[p.at++]!=':')goto bad;space(&p);
         unsigned bit=0;char *target=NULL;size_t capacity=0;
-        if(!strcmp(key,"server")){bit=1;target=out->values.server;capacity=sizeof out->values.server;}
-        else if(!strcmp(key,"share")){bit=2;target=out->values.share;capacity=sizeof out->values.share;}
-        else if(!strcmp(key,"share2")){bit=64;target=out->values.share2;capacity=sizeof out->values.share2;out->share2_present=1;}
-        else if(!strcmp(key,"smbUser")){bit=4;target=out->values.user;capacity=sizeof out->values.user;}
-        else if(!strcmp(key,"smbPassword")){bit=8;target=out->values.password;capacity=sizeof out->values.password;}
-        else if(!strcmp(key,"revision"))bit=16;else if(!strcmp(key,"keepCredentials"))bit=32;else goto bad;
+        if(!strcmp(key,"server")){bit=1;target=out->server;capacity=sizeof out->server;}
+        else if(!strcmp(key,"share")){bit=2;target=out->share;capacity=sizeof out->share;}
+        else if(!strcmp(key,"smbUser")){bit=4;target=out->user;capacity=sizeof out->user;}
+        else if(!strcmp(key,"smbPassword")){bit=8;target=out->password;capacity=sizeof out->password;}
+        else if(!strcmp(key,"path")){bit=16;target=out->path;capacity=sizeof out->path;}
+        else if(!strcmp(key,"keepCredentials"))bit=32;
+        else goto bad;
         if(seen&bit)goto bad;seen|=bit;
         if(target){if(string(&p,target,capacity))goto bad;}
-        else if(bit==16){if(number(&p,&out->revision))goto bad;}
         else if(p.size-p.at>=4&&!memcmp(p.bytes+p.at,"true",4)){out->keep_credentials=1;p.at+=4;}
         else if(p.size-p.at>=5&&!memcmp(p.bytes+p.at,"false",5)){out->keep_credentials=0;p.at+=5;}
         else goto bad;
         space(&p);if(p.at==size)goto bad;unsigned c=p.bytes[p.at++];if(c=='}')break;if(c!=',')goto bad;space(&p);
     }
     space(&p);
-    if(p.at!=size||(seen&51)!=51||!out->revision||!*out->values.server||!*out->values.share||strpbrk(out->values.server,"/\\")||strpbrk(out->values.share,"/\\:")||strpbrk(out->values.share2,"/\\:")||
-        (out->keep_credentials?(seen&12)!=0:(seen&12)!=12))goto bad;
+    if(p.at!=size||(seen&3)!=3||!*out->server||!*out->share||
+       strpbrk(out->server,"/\\")||strpbrk(out->share,"/\\:"))goto bad;
+    if(!out->keep_credentials&&!*out->user)goto bad;
+    if(*out->path&&!bw_share_root_valid(out->path))goto bad;
     return 0;
 bad:
     bw_native_sensitive_clear(out,sizeof *out);return -1;

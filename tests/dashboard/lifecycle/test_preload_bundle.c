@@ -96,7 +96,10 @@ int main(int argc,char **argv){
     q=request(root,1);path(file,root,"fakelib2/foreign.sprx");int fd=open(file,O_WRONLY|O_CREAT|O_EXCL,0644);CHECK(fd>=0&&!close(fd));
     failure(&q,-1,"private-library-names","reader_directory_names_differ",NULL,0);
     q=request(root,1);path(file,root,"fakelib2/libSceGameUpdate.sprx");CHECK(!unlink(file));
-    failure(&q,-1,"private-library-names","reader_directory_is_incomplete",NULL,0);
+    CHECK(bw_preload_bundle_verify_checked(&q,&d)==-1&&!strcmp(d.reason,"reader_directory_is_incomplete"));
+    /* An interrupted earlier install is completed: only the absent member is created. */
+    CHECK(!bw_preload_bundle_install_checked(&q,&d)&&!d.reason&&d.mutation_started&&!strcmp(d.stage,"complete")&&!stat(file,&before));
+    CHECK(!bw_preload_bundle_verify_checked(&q,&d));
     q=request(root,1);path(file,root,"fakelib2/libSceGameUpdate.sprx");path(other,root,"same-library");CHECK(!link(file,other));
     failure(&q,-1,"private-library-metadata","reader_library_link_count_differs","libSceGameUpdate.sprx",0);
     q=request(root,1);path(file,root,"fakelib2/libSceGameUpdate.sprx");path(other,root,"outside-library");CHECK(!rename(file,other)&&!symlink(other,file));
@@ -114,7 +117,9 @@ int main(int argc,char **argv){
     q=request(root,0);write_fault=1;
     failure(&q,-2,"private-library-write","private_reader_library_write_failed","libSceAmpr.sprx",EIO);
     CHECK(!write_fault);path(file,root,"fakelib2/libSceAmpr.sprx");CHECK(!stat(file,&before)&&!before.st_size);
-    failure(&q,-1,"private-library-names","reader_directory_is_incomplete",NULL,0);
+    /* A damaged present member is never completed around: nothing is added. */
+    failure(&q,-1,"private-library-metadata","reader_library_size_differs","libSceAmpr.sprx",0);
+    path(other,root,"fakelib2/libSceGameUpdate.sprx");CHECK(stat(other,&after)&&errno==ENOENT);
     CHECK(!stat(file,&after)&&pb_same(&before,&after)); /* no replay/repair */
     q=request(root,0);sync_fault=1;
     failure(&q,-2,"private-library-sync","private_reader_library_sync_failed","libSceAmpr.sprx",EIO);CHECK(!sync_fault);

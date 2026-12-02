@@ -53,6 +53,7 @@ function createPage(states, port='5918', hash='', dashboardStates=null, options=
   for(const match of page.matchAll(/<([a-z][a-z0-9]*)\b([^>]*\bid="([^"]+)"[^>]*)>/gi))
     elements.set(match[3],new Element(match[1],match[2]));
   const reply = value => ({ok:true,status:200,json:()=>Promise.resolve(clone(value))});
+  const browse = [];
   let closeCount=0;
   const context = {document,navigator:{userAgent:options.userAgent || ''},location:{port,pathname:'/',hash,hostname:options.hostname || '192.0.2.20'},console,
     close(){closeCount++;if(options.closeThrows)throw new Error('Close refused by browser');if(!options.closeRequiresSingleHistory || historyEntries.length===1)context.closed=true;},
@@ -79,6 +80,11 @@ function createPage(states, port='5918', hash='', dashboardStates=null, options=
       if(url==='/api/setup') {
         assert(replies.length,'Unexpected setup request');return Promise.resolve(reply(replies.shift()));
       }
+      if(url==='/api/browse') {
+        assert(browse.length,'Unexpected browse request');const value=browse.shift();
+        if(value instanceof Error)return Promise.reject(value);
+        return Promise.resolve(reply(value));
+      }
       throw new Error('Unexpected request: '+url);
     }};
   context.location.href='http://'+context.location.hostname+':'+port+'/'+hash;
@@ -98,7 +104,7 @@ function createPage(states, port='5918', hash='', dashboardStates=null, options=
     shareVisible:!elements.get('nativeShareField').hidden,
   };
   vm.runInContext(script('blackwire-view-model')+'\n'+script('blackwire-app'),context);
-  return {elements,calls,replies,initial,states,preferences,closeCount:()=>closeCount,get:id=>elements.get(id),focused:()=>document.activeElement,postCount:()=>calls.filter(call=>call.options?.method==='POST').length,
+  return {elements,calls,replies,browse,initial,states,preferences,closeCount:()=>closeCount,get:id=>elements.get(id),focused:()=>document.activeElement,postCount:()=>calls.filter(call=>call.options?.method==='POST').length,
     historyLength:()=>context.history.length,windowClosed:()=>context.closed,
     async back(eventState){assert(historyIndex>0,'No previous history entry');historyIndex--;historyUrl(historyEntries[historyIndex].url);for(const listener of windowListeners.popstate || [])listener({state:eventState===undefined ? context.history.state : eventState});await settle();},
     async initialPop(){for(const listener of windowListeners.popstate || [])listener({state:context.history.state});await settle();},
@@ -154,7 +160,10 @@ async function check() {
   assertBlank(first);
   assert(first.get('setupReason').textContent.includes('Connecting to the PS5 app'));
   await settle();
-  assert(first.get('saveSetup').disabled && !first.get('saveSetup').hidden);
+  /* Nothing is saved yet: Connect is the primary action and Save shares only
+   * appears once a connected share is staged. */
+  assert(first.get('connectShare').disabled && !first.get('connectShare').hidden);
+  assert(first.get('saveSetup').hidden);
   assert(first.get('setupReason').textContent.includes('Connection refused'));
   assert(!first.get('nativeServerField').hidden && !first.get('nativeShareField').hidden);
   first.get('setup').fire('submit');assert.strictEqual(first.postCount(),0);
@@ -178,7 +187,7 @@ async function check() {
 
   const busy=nativeState();Object.assign(busy.setup,{editable:false,busy:true,message:'Checking the PC share.'});
   const recovery=createPage([busy,nativeState(),nativeState(),new Error('Console disconnected'),nativeState()]);
-  await settle();assert(recovery.get('saveSetup').disabled);assert.strictEqual(recovery.get('setupReason').textContent,'Checking the PC share.');
+  await settle();assert(recovery.get('saveSetup').disabled);assert.strictEqual(recovery.get('setupProgressText').textContent,'Checking the PC share.');
   await recovery.poll();assert(!recovery.get('saveSetup').disabled);assert(!recovery.get('server').disabled);
   assertSaved(recovery);assert.strictEqual(recovery.postCount(),0);
   recovery.get('openSetup').click();assert.strictEqual(recovery.focused(),recovery.get('server'));
@@ -200,20 +209,36 @@ async function check() {
   draft.get('setup').fire('submit');assert.strictEqual(draft.postCount(),0);
   draft.get('reloadSetup').click();assert(draft.get('saveSetup').disabled);assertDraft(draft);
   await settle();assert(!draft.get('saveSetup').disabled);assertDraft(draft);
+  /* The editor's keep flag follows the typed draft; the staged row keeps its
+  // own saved sign-in independently. */
   assert.strictEqual(draft.get('keepCredentials').checked,false);
   draft.replies.push({ok:true,pending:true,operation:5,message:'Checking the PC connection.'});
   draft.get('setup').fire('submit');draft.get('setup').fire('submit');await settle();
   assert.strictEqual(draft.postCount(),1);assert(draft.get('saveSetup').disabled);
   const post=draft.calls.find(call=>call.url==='/api/setup');
   assert.strictEqual(post.options.headers['X-Blackwire-Token'],'e'.repeat(32));
+  /* The sheet saves the staged connection list, never a flat address pair: a
+   * new share only reaches it through Connect. */
   const body=JSON.parse(post.options.body);assert.strictEqual(body.revision,4);
-  assert.strictEqual(body.server,entered.server);assert.strictEqual(body.share,entered.shareName);
-  assert.strictEqual(body.keepCredentials,false);assert.strictEqual(body.smbUser,entered.smbUser);assert.strictEqual(body.smbPassword,entered.smbPassword);
-  assert(!Object.hasOwn(body,'gamesFolder') && !Object.hasOwn(body,'ps5Address'));
-  assert(draft.get('setupReason').textContent.includes('Waiting for this connection check'));
+  assert(Array.isArray(body.connections) && body.connections.length === 1);
+  /* The list was staged from the first status and is the truth from then on;
+   * a newer status never rewrites a list the user can already see. */
+  assert.strictEqual(body.connections[0].server,'192.0.2.10');
+  assert.strictEqual(body.connections[0].share,'GameLibrary');
+  assert.strictEqual(body.connections[0].keepCredentials,true);
+  /* The console refuses a connection without an account name, even when the
+   * password is reused: that key is mandatory in its parser. */
+  assert.strictEqual(body.connections[0].smbUser,'blackwire');
+  assert(!Object.hasOwn(body.connections[0],'smbPassword'));
+  assert(!Object.hasOwn(body,'gamesFolder') && !Object.hasOwn(body,'ps5Address') && !Object.hasOwn(body,'server'));
+  assert(draft.get('setupProgressText').textContent.includes('reading its folders and games'));
   await draft.poll();draft.get('setup').fire('submit');assert.strictEqual(draft.postCount(),1);
   await draft.poll();assert(!draft.get('saveSetup').disabled);assert.strictEqual(draft.postCount(),1);
-  assert.strictEqual(draft.get('server').value,entered.server);assert.strictEqual(draft.get('shareName').value,entered.shareName);
+  /* Once the check-and-import pass is finished the sheet steps out of the way:
+   * the result belongs on the library, not in a modal. */
+  assert.strictEqual(draft.get('settingsOverlay').hidden,true,'The sheet must close when the import finished');
+  /* The editor mirrors the console's saved connection after a successful save. */
+  assert.strictEqual(draft.get('server').value,'192.0.2.25');assert.strictEqual(draft.get('shareName').value,'DraftLibrary');
   assert.strictEqual(draft.get('smbUser').value,'project-account');assert.strictEqual(draft.get('smbPassword').value,'');
   assert.strictEqual(draft.get('keepCredentials').checked,true);assert.strictEqual(draft.get('smbPassword').placeholder,'********');
 
@@ -244,16 +269,53 @@ async function check() {
   const two=nativeState();two.settings.share2='CompressedLibrary';
   const checkingTwo=clone(two);Object.assign(checkingTwo.setup,{editable:false,busy:true,operation:6,phase:'checking'});
   const twoFolders=createPage([two,checkingTwo]);await settle();
-  assert.strictEqual(twoFolders.get('shareName').value,'GameLibrary');assert.strictEqual(twoFolders.get('shareName2').value,'CompressedLibrary');
-  assert.strictEqual(twoFolders.get('savedShare').textContent,'GameLibrary + CompressedLibrary');
-  twoFolders.get('shareName2').value='';twoFolders.get('shareName2').fire('input');
+  assert.strictEqual(twoFolders.get('shareName').value,'GameLibrary');
+  /* A saved share is already staged, so the sheet can rewrite the list. */
+  assert(!twoFolders.get('saveSetup').hidden);
   assert(twoFolders.get('keepCredentials').checked);
-  twoFolders.replies.push({ok:true,pending:true,operation:6,message:'Checking both folders.'});
+  twoFolders.replies.push({ok:true,pending:true,operation:6,message:'Checking the share.'});
   twoFolders.get('setup').fire('submit');await settle();
   assert.strictEqual(twoFolders.postCount(),1);
   const twoBody=JSON.parse(twoFolders.calls.find(call=>call.url==='/api/setup').options.body);
-  assert.strictEqual(twoBody.share,'GameLibrary');assert.strictEqual(twoBody.share2,'');assert.strictEqual(twoBody.keepCredentials,true);
-  assert(!Object.hasOwn(twoBody,'smbPassword'));
+  assert(Array.isArray(twoBody.connections) && twoBody.connections.length === 1);
+  assert.strictEqual(twoBody.connections[0].share,'GameLibrary');
+  assert.strictEqual(twoBody.connections[0].keepCredentials,true);
+  assert.strictEqual(twoBody.connections[0].smbUser,'blackwire');
+  assert(!Object.hasOwn(twoBody.connections[0],'smbPassword'));
+  assert(!Object.hasOwn(twoBody,'share2'));
+  /* Connect -> folder window -> Add -> Save shares must carry the selection. */
+  const flow=createPage([freshState,nativeState(),nativeState(),nativeState()]);
+  await settle();
+  for(const [id,value] of Object.entries({server:'192.0.2.50',shareName:'Masterpool',smbUser:'Kefkism',smbPassword:'fixture'})) {
+    flow.get(id).value=value;flow.get(id).fire('input');
+  }
+  flow.browse.push({share:'Masterpool',path:'',parent:'',folders:[{name:'ROMS',path:'ROMS',game:false}]});
+  flow.get('connectShare').click();await settle();
+  assert.strictEqual(flow.get('browseOverlay').hidden,false,'Connect must open the folder window');
+  assert.strictEqual(flow.get('settingsOverlay').hidden,true,'Settings must step aside for the folder window');
+  const picker=flow.get('browseList');
+  assert(picker.children.length===1,'The folder window must list the share');
+  const pick=picker.children[0].children[0];
+  pick.checked=true;pick.fire('change');
+  flow.get('browseDone').fire('click');await settle();
+  assert.strictEqual(flow.get('browseOverlay').hidden,true);
+  assert.strictEqual(flow.get('settingsOverlay').hidden,false);
+  assert(!flow.get('saveSetup').hidden,'Save shares appears once a share is staged');
+  assert.strictEqual(flow.get('smbPassword').value,'fixture','The typed password is never discarded');
+  flow.replies.push({ok:true,pending:true,operation:9,message:'Checking the share.'});
+  flow.get('setup').fire('submit');await settle();
+  const staged=flow.calls.filter(call=>call.url==='/api/setup');
+  assert.strictEqual(staged.length,1,'Save shares must reach the console');
+  const stagedBody=JSON.parse(staged[0].options.body);
+  assert.deepStrictEqual(stagedBody.connections[0].roots,['ROMS'],'The chosen folder must be saved');
+  assert.strictEqual(stagedBody.connections[0].share,'Masterpool');
+  /* The console refuses a connection with no password or no account name, so a
+   * staged share has to carry both of them. */
+  assert.strictEqual(stagedBody.connections[0].smbUser,'Kefkism','The account name must be saved');
+  assert.strictEqual(stagedBody.connections[0].smbPassword,'fixture','The typed password must be saved');
+  assert.strictEqual(stagedBody.connections[0].keepCredentials,false);
+  assert(!Object.hasOwn(stagedBody,'server'),'A flat whole-share save must never be sent');
+
   console.log('Offline setup DOM: fresh blank fields, loaded saved nonsecret fields and fixed password marker, retained drafts over polls/reconnect/status refresh, stale token, wrong backend, busy recovery and one-shot save passed.');
 }
 if(require.main===module)check().catch(error=>{console.error(error);process.exitCode=1;});

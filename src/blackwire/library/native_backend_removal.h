@@ -115,13 +115,13 @@ static int default_restore(void *opaque,const struct bw_native_removal_selection
     (void)selected;(void)guard;(void)context;out->phase=BW_GAME_REMOVE_ERROR;out->reason="Restore is unavailable in this build.";return -1;
 #endif
 }
-static int removal_cache(struct bw_native_backend *p,struct bw_native_library *library,const struct bw_share_config *config){
+static int removal_cache(struct bw_native_backend *p,struct bw_native_library *library,const struct bw_share_set *set){
     if(!p->ops.removal_probe||!library->catalog.count)return 0;
     library->removal=calloc(library->catalog.count,sizeof *library->removal);if(!library->removal)return -1;
     for(size_t i=0;i<library->catalog.count;i++){
         const struct bw_catalog_item *item=library->catalog.items+i;if(!bw_source_catalog_available(item))continue;
         struct bw_provider_binding identity={0};struct bw_native_prepared absent={.state=BW_PREPARED_ABSENT};const struct bw_native_prepared *prepared=library->prepared?library->prepared+i:&absent;
-        if(bw_source_catalog_binding(&identity,config,item)||p->ops.removal_probe(p->opaque,&identity,prepared,library->removal+i)){memset(library->removal+i,0,sizeof *library->removal);library->removal[i].reason="The exact owned-copy removal metadata is unavailable.";}
+        if(set_binding(&identity,set,item)||p->ops.removal_probe(p->opaque,&identity,prepared,library->removal+i)){memset(library->removal+i,0,sizeof *library->removal);library->removal[i].reason="The exact owned-copy removal metadata is unavailable.";}
     }return 0;
 }
 static const char *removal_status(unsigned state){return state==REMOVAL_RUNNING?"running":state==REMOVAL_DONE?"done":state==REMOVAL_ERROR?"error":state==REMOVAL_UNKNOWN?"unknown":"idle";}

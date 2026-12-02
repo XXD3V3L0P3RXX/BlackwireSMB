@@ -91,6 +91,11 @@ int bw_nrc_ticket_destroy(struct bw_nrc_ticket *); /* Checked closes only; no de
  * /user/app. Public API cache or an HTTP200 never proves removal. */
 int bw_nrc_reconcile(const struct bw_nrc_environment *,const char title[10],
     const char run[33],const struct bw_nrc_ops *,struct bw_nrc_result *);
+/* Owned registration that the PS5 no longer has (app directory and title row
+ * each absent twice): write the same lifecycle-absence marker a completed
+ * uninstall earns. Never uninstalls, adds, scans or removes anything. */
+int bw_nrc_record_absent(const struct bw_nrc_environment *,const char title[10],
+    const char run[33],const struct bw_nrc_ops *,struct bw_nrc_result *);
 struct bw_nrc_candidate {struct bw_nrc_subject subject;unsigned pending,retiring;};
 /* Read-only bounded listing, no collector/uninstall and no layout creation.
  * Committed owner leaves are PPSAxxxxx.<32-lowerhex-run>.owner. Pending/retiring first,

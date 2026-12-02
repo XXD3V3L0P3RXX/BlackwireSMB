@@ -5,6 +5,9 @@
 #include "../streamreader/container_smb.h"
 #define BW_CATALOG_MAX_ITEMS 4096u
 #define BW_CATALOG_MAX_COLLECTIONS 512u
+/* Scanning only the folders a user selected is bounded by the entry budget, so
+ * a selected games folder may hold many more subfolders than a whole share. */
+#define BW_CATALOG_ROOT_COLLECTIONS 4096u
 #define BW_CATALOG_MAX_DEPTH 3u
 enum bw_catalog_state {BW_CATALOG_FOLDER=0,BW_CATALOG_BLOCKED=1,BW_CATALOG_BAD_PARAM=2,BW_CATALOG_CONTAINER=3,BW_CATALOG_CONTAINER_READY=4};
 /* Observation only: these stages explain admission without changing policy.
@@ -58,6 +61,10 @@ struct bw_source_catalog {
  * Partial/failed results must be discarded by the caller. No preparation,
  * registration, game launch, source writes or console writes. */
 int bw_source_catalog_scan(struct bw_source_smb *,struct bw_source_catalog *);
+/* Same scan bounded to one or more selected folders inside the connected
+ * share. An empty list scans the share root (historical behaviour); a selected
+ * folder that is itself a game folder is admitted without descending. */
+int bw_source_catalog_scan_roots(struct bw_source_smb *,struct bw_source_catalog *,const char *const *,unsigned);
 /* Read only the bounded icon from the exact admitted image generation. No
  * extraction or fabricated folder SMB metadata. The caller owns the result.
  * Positive means absent/over budget; -1 discards partial bytes on any failure. */

@@ -96,6 +96,20 @@
   .kv dt{color:var(--muted)} .kv dd{margin:0}
   .field{display:flex;flex-direction:column;gap:6px;margin:10px 0}
   .field input{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0b0d10;color:var(--text)}
+  .roots-pick{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
+  .roots-summary{color:var(--muted);font-size:13px;line-height:1.4}
+  .browse-list{max-height:46vh;overflow:auto;display:flex;flex-direction:column;gap:6px;margin:10px 0}
+  .browse-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#0b0d10;color:var(--text);font-size:14px}
+  .browse-row span{flex:1;word-break:break-word}
+  .browse-row .dot,.connection-list .dot{flex:0 0 10px;width:10px;height:10px;border-radius:50%}
+  .setup-progress-track[hidden]{display:none}
+  .setup-progress{margin-top:14px}
+  .setup-progress-track{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+  .setup-progress-fill{display:block;height:100%;width:35%;border-radius:3px;background:var(--blue);animation:setupSlide 1.1s ease-in-out infinite}
+  .setup-progress-fill.done{width:100%;animation:none;background:var(--green)}
+  .setup-progress-fill.failed{width:100%;animation:none;background:var(--red)}
+  .setup-progress-text{margin:8px 0 0;color:var(--muted);font-size:13px;line-height:1.4}
+  @keyframes setupSlide{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
   .panel .row{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
   .danger{color:var(--red);border-color:#5a2a2e}
   .btn.small{font-size:14px;padding:8px 16px;border-radius:999px}
@@ -200,20 +214,36 @@
 <div class="sheet" id="settingsOverlay" role="dialog" aria-modal="true" aria-labelledby="setupHeading" hidden><div class="panel">
 <details id="setupPanel" class="setup"><summary class="production-hidden">Settings</summary>
   <h3 id="setupHeading">Settings</h3>
-  <p>The PS5 reads your games from up to two shared folders on the same PC.</p>
   <p class="conn-state" id="settingsConnection"><span class="dot" id="settingsDot"></span><span id="savedConnectionStatus">Connection status unavailable</span></p>
+  <div class="field" id="connectionsField"><label>PC shares</label><div id="connectionList" class="connection-list"></div>
+    <div class="roots-pick"><button type="button" class="btn btn-ghost small" id="addShare" hidden>Add another share</button></div></div>
   <form id="setup" autocomplete="off">
+    <div id="connectionEditor" hidden>
     <div class="field" id="nativeServerField"><label for="server">PC address</label><input id="server" autocomplete="off" spellcheck="false" disabled></div>
-    <div class="field" id="nativeShareField"><label for="shareName">Shared folder name</label><input id="shareName" autocomplete="off" spellcheck="false" disabled></div>
-    <div class="field" id="nativeShare2Field"><label for="shareName2">Second shared folder (optional)</label><input id="shareName2" autocomplete="off" spellcheck="false" disabled><small>Uses the same PC and sign-in details. Leave blank to use one folder.</small></div>
+    <div class="field" id="nativeShareField"><label for="shareName">Share mount</label><input id="shareName" autocomplete="off" spellcheck="false" disabled></div>
     <div class="field" id="smbUserField"><label for="smbUser" id="smbUserLabel">Windows username</label><input id="smbUser" autocomplete="off" spellcheck="false" disabled></div>
     <div class="field" id="smbPasswordField"><label for="smbPassword" id="smbPasswordLabel">Password</label>
       <div class="pw"><input id="smbPassword" type="password" autocomplete="off" disabled><button type="button" class="link" id="pwToggle" aria-pressed="false">Show</button></div>
       <small id="savedPasswordHint">Use the account password that can read the share.</small></div>
+    </div>
+    <div class="setup-progress" id="setupProgress" hidden>
+      <div class="setup-progress-track" id="setupProgressTrack"><span class="setup-progress-fill" id="setupProgressFill"></span></div>
+      <p class="setup-progress-text" id="setupProgressText" role="status" aria-live="polite"></p>
+    </div>
     <p id="setupReason" class="setup-error" role="status"></p>
-    <div class="row"><button class="btn btn-ghost" type="button" id="closeSetup">Cancel</button><button class="btn btn-primary" type="submit" id="saveSetup" disabled aria-disabled="true">Save and check</button></div>
+    <div class="row"><button class="btn btn-ghost" type="button" id="closeSetup">Cancel</button><button class="btn btn-primary" type="button" id="connectShare" disabled>Connect</button><button class="btn btn-primary" type="submit" id="saveSetup" disabled aria-disabled="true" hidden>Save shares</button></div>
   </form>
 </details></div></div>
+
+<!-- Folder picker: one or more folders inside a configured share -->
+<div class="sheet" id="browseOverlay" role="dialog" aria-modal="true" aria-labelledby="browseHeading" hidden><div class="panel">
+  <h3 id="browseHeading">Choose one or more folders to add</h3>
+  <p class="conn-state" id="browsePath">Whole share</p>
+  <p class="roots-summary">Tick the folders that hold your games, then choose Add to save. Only ticked folders are scanned.</p>
+  <div id="browseList" class="browse-list"></div>
+  <p id="browseReason" class="setup-error" role="status"></p>
+  <div class="row"><button class="btn btn-ghost" type="button" id="browseUp">Up one level</button><button class="btn btn-ghost" type="button" id="browseCancel">Cancel</button><button class="btn btn-primary" type="button" id="browseDone">Add these folders</button></div>
+</div></div>
 
 <!-- Help -->
 <div class="sheet" id="helpOverlay" role="dialog" aria-modal="true" aria-labelledby="helpHeading" hidden><div class="panel" id="helpPanel">
@@ -582,10 +612,38 @@
           }
         };
       }
+      /* Build the connections[] save body. Every entry is one shared folder
+       * with its own address, sign-in and folder selection. */
+      function connectionsBody(state,setup,fields) {
+        var rows=fields.connections;
+        if (!Array.isArray(rows) || !rows.length) throw new Error("Add at least one PC share before saving.");
+        if (rows.length > 8) throw new Error("Save at most eight PC shares.");
+        var seen={};
+        var connections=rows.map(function (row) {
+          var entryServer=String(row.server || "").trim(), entryShare=String(row.share || "").trim();
+          if (!entryServer || !entryShare) throw new Error("Every PC share needs an address and a shared folder name.");
+          if (/[\\/]/.test(entryServer) || /[\\/:]/.test(entryShare)) throw new Error("Enter the PC address and shared folder name without a path.");
+          var key=(entryServer + "\u0000" + entryShare).toLowerCase();
+          if (seen[key]) throw new Error("Each PC address and shared folder can only be added once.");
+          seen[key]=true;
+          var roots=(Array.isArray(row.roots) ? row.roots : []).slice(0,4).map(function (value) {return String(value);});
+          /* The console always needs the account name: it is one of the required
+           * keys of a connection, whether or not the password is reused.
+           * A saved share reuses its password unless the draft carries a new one
+           * or the user deliberately turned "keep" off. */
+          var entryUser=String(row.user || "").trim();
+          var keep=row.keep === true || (row.keep !== false && row.passwordSaved === true && !row.password);
+          if (keep) return {server:entryServer,share:entryShare,smbUser:entryUser,keepCredentials:true,roots:roots};
+          if (!row.password) throw new Error("Enter the Windows password for "+entryShare+" again.");
+          return {server:entryServer,share:entryShare,smbUser:entryUser,smbPassword:String(row.password || ""),keepCredentials:false,roots:roots};
+        });
+        return {revision:typeof fields.revision === "number" ? fields.revision : setup.revision,connections:connections};
+      }
       function setupBody(state,fields) {
         if (!state || state.backend !== "native") throw new Error("Refresh the console status before saving connection settings.");
         var setup=state.setup || {}, settings=state.settings || {};
         if (!setup.editable) throw new Error(setup.message || "Wait for the current connection check.");
+        if (Array.isArray(fields.connections)) return connectionsBody(state,setup,fields);
         var server=String(fields.server || "").trim(), share=String(fields.share || "").trim();
         if (!server || !share) throw new Error("Enter the PC address and shared folder name.");
         var keep=fields.keep === true && setup.hasSavedCredentials === true && server === settings.server &&
@@ -594,6 +652,10 @@
         if (Object.prototype.hasOwnProperty.call(fields,"share2")) {
           body.share2=String(fields.share2 || "").trim();
           if (body.share2 && body.share2.toLowerCase() === share.toLowerCase()) throw new Error("Choose two different shared folders, or leave the second folder blank.");
+        }
+        if (Object.prototype.hasOwnProperty.call(fields,"roots")) {
+          body.roots=(fields.roots || []).slice(0,4).map(function (value) {return String(value);});
+          body.roots2=(fields.roots2 || []).slice(0,4).map(function (value) {return String(value);});
         }
         if (!keep) {body.smbUser=String(fields.user || "").trim();body.smbPassword=String(fields.password || "");}
         return body;
@@ -849,7 +911,12 @@
       var smbPassword = document.getElementById("smbPassword");
       var server = document.getElementById("server");
       var shareName = document.getElementById("shareName");
-      var shareName2 = document.getElementById("shareName2");
+      var connectShare = document.getElementById("connectShare");
+
+
+      var selectedRoots = [], browsePath = "", browseEntries = [], browsePending = false, browseSnapshot = null;
+      /* Connect opens the folder manager as a second window over Settings. */
+      var connectStep = 0;
       var keepCredentials = document.getElementById("keepCredentials");
       var note = document.getElementById("note");
       var games = document.getElementById("games");
@@ -917,6 +984,89 @@
         // Click handlers recheck current capabilities, including aria-disabled
         // focused controls; all other unavailable controls remain native-disabled.
         button.disabled=!enabled && document.activeElement !== button;
+      }
+      /* Folder picker: the resident lists one level of a configured share, so a
+       * large share does not have to be scanned in full to find its games. The
+       * selection is share-relative and travels with the next Save and check. */
+      function rootsSummaryText(list) {return list.length ? list.join(" + ") : "Whole share";}
+      function renderRoots() {}
+      function savedPasswordUsable() {
+        var settings = (state && state.settings) || {}, setup = (state && state.setup) || {};
+        return setup.hasSavedCredentials === true && String(settings.server || "") === server.value.trim() &&
+          (!smbUser.value.trim() || typeof settings.user !== "string" || smbUser.value.trim() === settings.user);
+      }
+      function browseBody(path) {
+        return {server: server.value.trim(),
+          share: shareName.value.trim(),
+          smbUser: smbUser.value.trim(), smbPassword: smbPassword.value,
+          keepCredentials: keepCredentials.checked === true || (!smbPassword.value && savedPasswordUsable()),
+          path: path || ""};
+      }
+      function browseRender() {
+        var list = document.getElementById("browseList");
+        while (list.firstChild) list.removeChild(list.firstChild);
+        text(document.getElementById("browsePath"), browsePath || "Whole share");
+        if (!browseEntries.length) {
+          var empty = document.createElement("p");
+          empty.className = "roots-summary";
+          text(empty, "No folders here.");
+          list.appendChild(empty);
+          return;
+        }
+        browseEntries.forEach(function (entry) {
+          var row = document.createElement("label");
+          row.className = "browse-row";
+          var box = document.createElement("input");
+          box.type = "checkbox";
+          box.checked = selectedRoots.indexOf(entry.path) !== -1;
+          box.addEventListener("change", function () {
+            var chosen = selectedRoots, at = chosen.indexOf(entry.path);
+            if (box.checked && at === -1) {
+              if (chosen.length >= 4) {box.checked = false; text(document.getElementById("browseReason"), "Choose at most four folders."); return;}
+              chosen.push(entry.path);
+            } else if (!box.checked && at !== -1) chosen.splice(at, 1);
+            text(document.getElementById("browseReason"), "");
+            settingsDirty = true; renderRoots();
+          });
+          var name = document.createElement("span");
+          text(name, entry.name + (entry.game ? " (game)" : ""));
+          var open = document.createElement("button");
+          open.type = "button"; open.className = "link"; text(open, "Open");
+          open.addEventListener("click", function (event) {event.preventDefault(); loadBrowse(entry.path);});
+          row.appendChild(box); row.appendChild(name); row.appendChild(open);
+          list.appendChild(row);
+        });
+      }
+      function loadBrowse(path) {
+        var reason=document.getElementById("browseReason");
+        if (!server.value.trim() || !shareName.value.trim()) {
+          text(reason, "Enter the PC address and shared folder name first."); return;
+        }
+        if (!smbPassword.value && !savedPasswordUsable()) {
+          text(reason, "Enter the Windows password first."); return;
+        }
+        browsePending = true;
+        text(reason, "Reading folders\u2026");
+        jsonRequest("/api/browse", browseBody(path)).then(function (result) {
+          browsePending = false;
+          browsePath = String(result.path || "");
+          browseEntries = Array.isArray(result.folders) ? result.folders : [];
+          text(reason, "");
+          browseRender();
+        }).catch(function (error) {
+          browsePending = false;
+          text(reason, error && error.message || "The folder list could not be read.");
+        });
+      }
+      function openBrowse() {
+        browsePath = ""; browseEntries = []; browseSnapshot = selectedRoots.slice();
+        document.getElementById("browseOverlay").hidden = false; syncOverlays(); loadBrowse("");
+      }
+      function closeBrowse(restore) {
+        if (restore && browseSnapshot) {selectedRoots = browseSnapshot.slice(); renderRoots();}
+        browseSnapshot = null;
+        document.getElementById("browseOverlay").hidden = true; syncOverlays();
+        connectShare.focus();
       }
       function amount(bytes) {
         if (!bytes) return "0 MiB";
@@ -1097,12 +1247,16 @@
         }
       }
       function syncOverlays() {
-        var setupOpen=document.getElementById("setupPanel").open;
+        /* Step two of Connect owns the screen on its own: the folder manager is
+         * a separate window, never a section of the settings sheet. */
+        var setupOpen=document.getElementById("setupPanel").open && connectStep !== 2;
         document.getElementById("settingsOverlay").hidden=!setupOpen;
         document.getElementById("settingsOverlay").className=setupOpen ? "sheet on" : "sheet";
         document.getElementById("helpOverlay").className=document.getElementById("helpOverlay").hidden ? "sheet" : "sheet on";
+        var browseOpen=!document.getElementById("browseOverlay").hidden;
+        document.getElementById("browseOverlay").className=browseOpen ? "sheet on" : "sheet";
         selectedGame.className=detailsOpen ? "sheet on" : "sheet";
-        var any=detailsOpen || setupOpen || !document.getElementById("helpOverlay").hidden;
+        var any=detailsOpen || setupOpen || !document.getElementById("helpOverlay").hidden || browseOpen;
         document.getElementById("librarySurface").inert=any;
         document.body.style.overflow=any || layout !== "grid" ? "hidden" : "auto";
         syncPreparationPlacement();
@@ -1113,14 +1267,16 @@
         if(!server.disabled)server.focus();else document.getElementById("closeSetup").focus();
       }
       function closeSettings() {
+        if(!document.getElementById("browseOverlay").hidden)closeBrowse(true);
         document.getElementById("setupPanel").open=false;syncOverlays();document.getElementById("connectionChip").focus();
       }
       function closeHelp() {document.getElementById("helpOverlay").hidden=true;syncOverlays();document.getElementById("openHelp").focus();}
       function auxiliaryControls() {
+        if(!document.getElementById("browseOverlay").hidden)return ["browseUp","browseCancel","browseDone"].map(function (id) {return document.getElementById(id);});
         var help=!document.getElementById("helpOverlay").hidden;
         if(help)return [document.getElementById("closeHelp")];
         if(!document.getElementById("setupPanel").open)return null;
-        return ["closeSetup","server","shareName","shareName2","smbUser","smbPassword","pwToggle","keepCredentials","saveSetup","reloadSetup"].map(function (id) {return document.getElementById(id);}).filter(function (button) {
+        return ["closeSetup","server","shareName","smbUser","smbPassword","pwToggle","keepCredentials","connectShare","saveSetup","reloadSetup"].map(function (id) {return document.getElementById(id);}).filter(function (button) {
           return !button.disabled && !button.hidden && (button !== keepCredentials || !document.getElementById("keepCredentialsField").hidden);
         });
       }
@@ -1283,6 +1439,115 @@
         return view.setupPresentation(state,{fresh:statusFresh,error:statusError,posting:setupPosting,pending:pending,
           operation:nativeSaveOperation,dirty:settingsDirty,revision:formRevision,token:formToken});
       }
+      /* Multiple PC shares. Every entry is one shared folder with its own PC
+       * address, sign-in and selected folders. A connection only enters the
+       * draft after the console has listed its folders, so a wrong address
+       * never becomes a saved share that fails every later scan. */
+      var draftConnections=null, connecting=false, connectingDraft=false;
+      /* The last save answer, kept on screen until the user changes something.
+       * Without it a finished save is replaced by "choose Save shares" on the
+       * next poll and the page looks like it did nothing. */
+      var saveOutcome=null;
+      function stagedLabel() {
+        var rows=currentConnections();
+        if(!rows.length)return "no share yet";
+        return rows.map(function (row) {
+          return String(row.share || "")+(row.roots && row.roots.length ? " ("+row.roots.join(" + ")+")" : " (whole share)");
+        }).join(", ");
+      }
+      /* null = follow the list (no share means compose the first one). */
+      var editorOpen=null;
+      function editorVisible() {return editorOpen === null ? currentConnections().length === 0 : editorOpen;}
+      function seededConnections() {
+        var settings=(state && state.settings) || {};
+        if (Array.isArray(settings.connections)) return settings.connections.slice();
+        if (typeof settings.server === "string" && settings.server && typeof settings.share === "string" && settings.share)
+          return [{server:settings.server,share:settings.share,user:typeof settings.user === "string" ? settings.user : "",
+            roots:Array.isArray(settings.roots) ? settings.roots.slice(0,4) : [],passwordSaved:settings.passwordSaved === true,
+            keep:settings.passwordSaved === true,status:"unknown",reason:""}];
+        return [];
+      }
+      function currentConnections() {return draftConnections || seededConnections();}
+      function connectionKey(row) {return (String(row.server || "") + "\u0000" + String(row.share || "")).toLowerCase();}
+      function draftIsFull() {return currentConnections().length >= 8;}
+      function renderConnections() {
+        var list=document.getElementById("connectionList");if(!list)return;
+        var rows=currentConnections();
+        while(list.firstChild)list.removeChild(list.firstChild);
+        if(!rows.length){
+          var empty=document.createElement("p");empty.className="roots-summary";
+          text(empty,"No PC share added yet. Fill in the fields below and choose Connect.");
+          list.appendChild(empty);return;
+        }
+        rows.forEach(function (row,index) {
+          var item=document.createElement("div");item.className="browse-row";
+          var dot=document.createElement("span");dot.className="dot";
+          dot.style.background=row.status === "connected" ? "var(--green)" : row.status === "failed" ? "var(--red)" : "var(--amber)";
+          item.appendChild(dot);
+          var label=document.createElement("span");
+          text(label,"\\\\"+String(row.server || "")+"\\"+String(row.share || "") +
+            (row.roots && row.roots.length ? "  \u00b7  "+row.roots.join(" + ") : "  \u00b7  whole share"));
+          item.appendChild(label);
+          if(row.status === "failed" && row.reason){var why=document.createElement("small");why.className="setup-error";text(why,String(row.reason));item.appendChild(why);}
+          var remove=document.createElement("button");remove.type="button";remove.className="link";text(remove,"Remove");
+          remove.addEventListener("click",function () {
+            var base=currentConnections().slice();base.splice(index,1);
+            draftConnections=base;saveOutcome=null;settingsDirty=true;renderConnections();renderSetup();
+            var save=document.getElementById("saveSetup"),presentation=setupAvailability();
+            save.disabled=!presentation.canSave;save.setAttribute("aria-disabled",save.disabled ? "true" : "false");
+          });
+          item.appendChild(remove);list.appendChild(item);
+        });
+      }
+      /* A reused password only exists for the exact saved share: the console
+       * resolves it by address and share, so a different copy has to carry its
+       * own password. */
+      function savedRowFor(key,user) {
+        var rows=seededConnections();
+        for(var i=0;i<rows.length;i++)if(connectionKey(rows[i]) === key && rows[i].passwordSaved === true
+          && String(rows[i].user || "") === user)return rows[i];
+        return null;
+      }
+      function addConnection(roots) {
+        var entryServer=server.value.trim(),entryShare=shareName.value.trim(),entryUser=smbUser.value.trim(),typed=smbPassword.value;
+        if(!entryServer || !entryShare){text(document.getElementById("setupReason"),"Enter the PC address and shared folder name.");return false;}
+        var key=connectionKey({server:entryServer,share:entryShare}),base=currentConnections().slice(),previous=null;
+        for(var i=0;i<base.length;i++)if(connectionKey(base[i]) === key)previous=base[i];
+        /* The password lives in this draft row only: the console needs it to
+         * save the share, and nothing renders it back. Without it the request
+         * is refused by the console and nothing is ever written. */
+        var password=typed || (previous && previous.password) || "";
+        var saved=savedRowFor(key,entryUser);
+        var row={server:entryServer,share:entryShare,user:entryUser,password:password,
+          roots:(roots || []).slice(0,4),keep:!!saved && keepCredentials.checked === true && !password,
+          passwordSaved:!!saved,status:"connected",reason:""};
+        saveOutcome=null;
+        if(previous){for(var j=0;j<base.length;j++)if(connectionKey(base[j]) === key)base[j]=row;
+          draftConnections=base;settingsDirty=true;editorOpen=false;renderConnections();renderSetup();return true;}
+        if(base.length >= 8){text(document.getElementById("setupReason"),"Save at most eight PC shares.");return false;}
+        base.push(row);draftConnections=base;settingsDirty=true;editorOpen=false;notice=null;renderConnections();renderSetup();return true;
+      }
+      /* Connect uses the typed draft, never a saved configuration: it proves the
+       * address, share and sign-in before anything is written. */
+      function connectDraft() {
+        var reason=document.getElementById("setupReason");
+        if(connecting)return;
+        if(!server.value.trim() || !shareName.value.trim()){text(reason,"Enter the PC address and shared folder name.");return;}
+        if(!smbPassword.value && !savedPasswordUsable()){text(reason,"Enter the Windows password.");return;}
+        connecting=true;notice=null;saveOutcome=null;text(reason,"");renderSetup();
+        jsonRequest("/api/browse",browseBody("")).then(function (result) {
+          connecting=false;text(reason,"");
+          browsePath="";browseEntries=Array.isArray(result.folders) ? result.folders : [];
+          selectedRoots=[];browseSnapshot=[];
+          connectingDraft=true;connectStep=2;
+          document.getElementById("browseOverlay").hidden=false;syncOverlays();browseRender();
+          document.getElementById("browseDone").focus();
+        }).catch(function (error) {
+          connecting=false;
+          text(reason,(error && error.message) || "The shared folder could not be reached.");
+          renderSetup();
+        });
+      }
       function renderSetup() {
         var value=state || {}, settings=value.settings || {}, setup=value.setup || {};
         var link=view.connection(value);
@@ -1293,15 +1558,56 @@
         var saveResult = view.setupResult(setup,nativeSaveOperation);
         var loadSaved=statusFresh && !settingsDirty && !initialSetup;
         if (statusFresh && saveResult !== "pending") {
-          nativeSaveOperation=0;smbPassword.value="";
-          if (saveResult === "saved") {settingsDirty=false;notice=null;loadSaved=true;}
-          else notice={text:setup.message || "Connection check failed.",kind:"bad"};
+          /* The console finished the save this page started: keep that answer on
+           * screen. Replacing it with the idle line is what made a failed save
+           * look like nothing happened. */
+          if (nativeSaveOperation) saveOutcome={ok:saveResult === "saved",
+            text:saveResult === "saved" ? "" : (setup.message || "The share check failed.")};
+          nativeSaveOperation=0;
+          /* A failed save keeps the typed password and the staged list: the
+           * folder picker and the retry both need them. */
+          if (saveResult === "saved") {settingsDirty=false;loadSaved=true;
+            /* The check-and-import pass is finished: step out of the way and
+             * report the result where the user wants to be, the library. */
+            var savedLabel=stagedLabel(),found=(value.library || {}).items;
+            notice={text:"Saved. "+savedLabel+(typeof found === "number" && found > 0 ? " \u2014 "+found+" game(s) found." : " \u2014 no games found in that folder.")};
+            draftConnections=null;editorOpen=null;
+            if(!document.getElementById("settingsOverlay").hidden)closeSettings();}
         }
         var saved=statusFresh && value.backend === "native" && setup.configured === true && typeof settings.server === "string" && !!settings.server && typeof settings.share === "string" && !!settings.share;
+        /* One line that always says what the console or this page is doing. */
+        document.getElementById("connectionEditor").hidden=!editorVisible();
+        document.getElementById("addShare").hidden=editorVisible() || draftIsFull();
+        var progressText="",progressClass="",progressBusy=false;
+        var lib=value.library || {};
+        if (connecting) {progressText="Connecting to "+shareName.value.trim()+" on "+server.value.trim()+"\u2026";progressBusy=true;}
+        else if (setupPosting || nativeSaveOperation) {
+          if (setup.phase === "saving") {progressText="Writing share.conf on the PS5\u2026";progressBusy=true;}
+          else if (setup.phase === "error" || setup.phase === "unconfirmed") progressText="Not saved. "+(setup.message || "The share check failed."),progressClass="failed";
+          else {progressText="Checking "+stagedLabel()+": reading its folders and games on the PS5\u2026";progressBusy=true;}
+        }
+        else if (saveOutcome) {
+          if (saveOutcome.ok && lib.phase === "scanning") {progressText="Saved share.conf. Reading the PC library\u2026";progressBusy=true;}
+          else if (saveOutcome.ok && lib.phase === "ready") progressText="Saved. "+lib.items+" game(s) found in "+stagedLabel()+".";
+          else if (saveOutcome.ok && lib.phase === "needs_setup") progressText="Saved, but the library still needs a check. Choose Refresh library.";
+          else if (saveOutcome.ok) progressText="Saved. Choose Refresh library to read the games.";
+          else progressText="Not saved. "+saveOutcome.text;
+          if (saveOutcome.ok) progressClass="done"; else progressClass="failed";
+        }
+        else if (lib.phase === "scanning") {progressText="Reading the PC library through every share\u2026";progressBusy=true;}
+        else if (setup.busy) {progressText=setup.message || "Checking the configured shares\u2026";progressBusy=true;}
+        else if (!saved && currentConnections().length) progressText=currentConnections().length+" share(s) ready: "+stagedLabel()+". Choose Save shares.";
+        document.getElementById("setupProgress").hidden=!progressText;
+        document.getElementById("setupProgressTrack").hidden=!progressBusy;
+        text(document.getElementById("setupProgressText"),progressText);
+        document.getElementById("setupProgressFill").className="setup-progress-fill"+(progressClass ? " "+progressClass : "");
         if(loadSaved && saved) {
-          server.value=settings.server;shareName.value=settings.share;shareName2.value=settings.share2 || "";smbUser.value=typeof settings.user === "string"?settings.user:"";
+          server.value=settings.server;shareName.value=settings.share;smbUser.value=typeof settings.user === "string"?settings.user:"";
+          selectedRoots=(Array.isArray(settings.roots)?settings.roots:[]).slice(0,4);
+          renderRoots();
           smbPassword.value="";keepCredentials.checked=setup.hasSavedCredentials === true;
         }
+        renderConnections();
         text(document.getElementById("savedServer"),saved?settings.server:"Not set");
         text(document.getElementById("savedShare"),saved?settings.share+(settings.share2 ? " + "+settings.share2 : ""):"Not set");
         text(document.getElementById("savedUser"),!saved?"Not set":typeof settings.user === "string"?(settings.user || "No username saved"):"Saved account");
@@ -1311,6 +1617,9 @@
         document.getElementById("savedConnectionStatus").className=statusFresh && saved && link.online && !setup.busy && setup.phase !== "error"?"ok":"subtle";
         if (statusFresh && !settingsDirty) {
           formRevision=setup.revision || 0;formToken=setup.token || "";
+          /* A share that is already saved is staged: Save shares can rewrite the
+           * list. With nothing saved yet the sheet starts a new connection. */
+          if (draftConnections === null && seededConnections().length) draftConnections = seededConnections();
         }
         if (statusFresh && !initialSetup) {
           document.getElementById("setupPanel").open = fragment === "#setup" || !link.configured;
@@ -1353,7 +1662,12 @@
         ["smbUserField","smbPasswordField"].forEach(function (id) {document.getElementById(id).hidden=false;});
         [smbUser,smbPassword].forEach(function (input) {input.disabled=!editable;});
         smbPassword.placeholder=keeping?"********":"";
-        [server,shareName,shareName2].forEach(function (input) {input.disabled=!editable;});
+        [server,shareName].forEach(function (input) {input.disabled=!editable;});
+        /* Browsing uses the draft form values, so it works before a share has
+         * ever passed a full scan: no saved settings are required. */
+        var browseable=statusFresh && supported && !setup.busy && !setupPosting && !pending && !view.dashboardBusy(value) &&
+          (value.library || {}).phase !== "scanning";
+        control(connectShare,browseable && !draftIsFull());renderRoots();renderConnections();
         if (setupScrollPending) {
           document.getElementById("setupPanel").open=true;
           document.getElementById("setupPanel").scrollIntoView();
@@ -1364,10 +1678,18 @@
           server.focus();setupFocusPending=false;
         }
         var presentation=setupAvailability(), save=document.getElementById("saveSetup");
+        /* Save shares appears only once a connected share is staged. */
+        save.hidden=draftConnections === null;
         save.disabled=!presentation.canSave;
         save.setAttribute("aria-disabled",save.disabled ? "true" : "false");
-        text(document.getElementById("setupReason"),presentation.reason);
-        document.getElementById("setupReason").hidden=!presentation.reason;
+        /* This line is only the console-connection banner. Everything that
+         * happens during a save belongs to the single progress line above. */
+        /* Transient states belong to the progress line; this banner is only for
+         * things that block the sheet until the user acts (no console, stale draft). */
+        var transient = setupPosting || pending || nativeSaveOperation || setup.busy || connecting;
+        var banner = !transient && presentation.reason ? presentation.reason : "";
+        text(document.getElementById("setupReason"), banner);
+        document.getElementById("setupReason").hidden = !banner;
         var reloadSetup=document.getElementById("reloadSetup");
         reloadSetup.hidden=!settingsDirty;
         reloadSetup.disabled=!statusFresh || setupPosting || !!pending || !!setup.busy || !!nativeSaveOperation;
@@ -1611,6 +1933,22 @@
       document.getElementById("connectionChip").addEventListener("click",openSettings);
       document.getElementById("closeSetup").addEventListener("click",closeSettings);
       document.getElementById("settingsOverlay").addEventListener("click",function (event) {if(event.target === this)closeSettings();});
+
+      connectShare.addEventListener("click", function () {if(!connectShare.disabled)connectDraft();});
+      document.getElementById("addShare").addEventListener("click", function () {
+        editorOpen=true;server.value="";shareName.value="";smbUser.value="";smbPassword.value="";
+        text(document.getElementById("setupReason"),"");renderSetup();server.focus();
+      });
+      document.getElementById("browseCancel").addEventListener("click", function () {connectingDraft=false;connectStep=0;closeBrowse(true);syncOverlays();});
+      document.getElementById("browseDone").addEventListener("click", function () {
+        if(connectingDraft){connectingDraft=false;addConnection(selectedRoots);}
+        connectStep=0;closeBrowse(false);syncOverlays();renderSetup();
+      });
+      document.getElementById("browseUp").addEventListener("click", function () {
+        if(!browsePath)return;
+        var at=browsePath.lastIndexOf("/");loadBrowse(at<0 ? "" : browsePath.slice(0,at));
+      });
+      document.getElementById("browseOverlay").addEventListener("click",function (event) {if(event.target === this){connectingDraft=false;connectStep=0;closeBrowse(true);syncOverlays();}});
       document.getElementById("setupPanel").addEventListener("toggle",syncOverlays);
       document.getElementById("openHelp").addEventListener("click",function () {
         setDetailsOpen(false,false);document.getElementById("setupPanel").open=false;
@@ -1802,32 +2140,42 @@
       document.getElementById("clearSearch").addEventListener("click", function () {
         search.value = ""; renderCards(); search.focus();
       });
-      [smbUser, smbPassword, server, shareName, shareName2, keepCredentials].forEach(function (input) {
+      [smbUser, smbPassword, server, shareName, keepCredentials].forEach(function (input) {
         input.addEventListener("input", function () {
           if(input===smbUser || input===smbPassword || input===server)keepCredentials.checked=false;
           if(input===keepCredentials && keepCredentials.checked)smbPassword.value="";
-          settingsDirty=true;renderSetup();
+          saveOutcome=null;settingsDirty=true;renderSetup();
         });
       });
       document.getElementById("setup").addEventListener("submit", function (event) {
         event.preventDefault();
-        if (!setupAvailability().canSave) {renderSetup();return;}
+        /* Nothing is staged yet: the only meaningful action is Connect, which
+         * opens the folder window. A flat whole-share save is never sent. */
+        if (draftConnections === null) {if (!connectShare.disabled) connectDraft();return;}
+        /* A pending operation from an earlier attempt (or a restarted console)
+         * must not block this one behind a sentence the user cannot act on. */
+        if (nativeSaveOperation && !setupPosting && !pending && state && (state.setup || {}).operation !== nativeSaveOperation) {
+          nativeSaveOperation = 0; settingsDirty = true;
+        }
+        var presentation = setupAvailability();
+        if (!presentation.canSave) {
+          /* Never refuse silently: the reason stays on screen instead of being
+           * overwritten by the idle line on the next poll. */
+          saveOutcome = {ok:false, text:presentation.reason || "This share cannot be saved right now."};
+          renderSetup(); return;
+        }
         var body;
-        try {body=view.setupBody(state,{server:server.value,share:shareName.value,share2:shareName2.value,user:smbUser.value,password:smbPassword.value,keep:keepCredentials.checked,revision:formRevision});}
-        catch(error) {notice={text:error.message,kind:"bad"};show(state);return;}
+        try {body=view.setupBody(state,{server:server.value,share:shareName.value,roots:selectedRoots,user:smbUser.value,password:smbPassword.value,keep:keepCredentials.checked,revision:formRevision,connections:draftConnections});}
+        catch(error) {saveOutcome={ok:false,text:error.message};renderSetup();return;}
         var save = document.getElementById("saveSetup");
-        setupPosting=true;
-        save.disabled = true;
-        notice = { text:"Checking the connection…" };
-        if (state) show(state);
+        saveOutcome=null;setupPosting=true;save.disabled=true;notice=null;
+        renderSetup();
         view.saveSetup(body, jsonRequest, formToken).then(function (result) {
           if(result.pending) {nativeSaveOperation=result.operation;settingsDirty=true;}
-          else settingsDirty = false;
-          smbPassword.value = "";
-          notice = { text:result.message || "Settings saved. Connection checks updated." };
+          else {settingsDirty=false;saveOutcome={ok:true,text:""};}
         }).catch(function (error) {
           nativeSaveOperation=0;
-          notice = { text:error.message, kind:"bad" };
+          saveOutcome={ok:false,text:(error && error.message) || "The save request failed."};
         }).then(function () {setupPosting=false;renderSetup();load();});
       });
       document.getElementById("reloadSetup").addEventListener("click",function () {

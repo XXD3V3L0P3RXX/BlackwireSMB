@@ -50,16 +50,16 @@
       "sha256": "c82eb426a876c361dd47970e70b2476c30317f1f99684f640a057fc61fa080f6"
     },
     "src/blackwire/dashboard/service/frontend_identity.c": {
-      "bytes": 21323,
-      "sha256": "d9c19a4a2322a3d73da5c3710185f9c8760a16120658613019e20a570bbaf85d"
+      "bytes": 21327,
+      "sha256": "c7685f7ddf3f00d576c55e6941faa4fc2d5034edf9de5cdb518f4e0804799cc1"
     },
     "src/blackwire/dashboard/service/frontend_identity.h": {
       "bytes": 5096,
       "sha256": "ac26f72559ee9b2138e343969aec5ae0fad48aaa3e21ceb9dee31a648ea5fb2e"
     },
     "src/blackwire/dashboard/service/game_identity.c": {
-      "bytes": 10159,
-      "sha256": "0207a910f382954bf363d74eba9de85c9f0e8a3edfcdc0dd69b69025de1c300c"
+      "bytes": 10163,
+      "sha256": "410d37fc8d8be3be19453e38583a1230a8e830f71980fd4563f1f11fd5c94b30"
     },
     "src/blackwire/dashboard/service/game_identity.h": {
       "bytes": 2914,
@@ -74,8 +74,8 @@
       "sha256": "43931260b9a9ec0deb69a313cbdd9e4311286e5b0dd79f35fc5bb848ac258f05"
     },
     "src/blackwire/dashboard/service/local_launch.c": {
-      "bytes": 16324,
-      "sha256": "d6f67b5bdaacdca573e352700dd117e27eef269a0d9ffff9e578afd58547e8c8"
+      "bytes": 16328,
+      "sha256": "6d9c789c02b73da9f430719e1ecae93b4ccc6f7d9b7e83c2b2a28b09c863be0f"
     },
     "src/blackwire/dashboard/service/local_launch.h": {
       "bytes": 3431,
@@ -118,8 +118,8 @@
       "sha256": "1cfb44add29f594b5058642357d7595381014f696bcacc3cca4c00b85f215b99"
     },
     "src/blackwire/desk/index.html": {
-      "bytes": 153906,
-      "sha256": "91e4a0bfdcbe46e88326bee74571f0883e45525666b7e70010ce2a1935aa7fd0"
+      "bytes": 178162,
+      "sha256": "7870f37227b4e3af7db8376ddf0ddabb5a4b248e2d68037fe941c1203be702f7"
     },
     "src/blackwire/desk/tests/browser_handoff_harness.js": {
       "bytes": 12691,
@@ -150,16 +150,16 @@
       "sha256": "097f277ef2d46abd572ed2457ca8729fb203543ed9b9f83b4edb70dd1a97b25c"
     },
     "src/blackwire/desk/tests/setup_dom_harness.js": {
-      "bytes": 20056,
-      "sha256": "d16eaae20431b7fb8dc8b329173b1e7aed51ecaadc2b747b0549f1450f85cc8a"
+      "bytes": 23981,
+      "sha256": "270ad55c3eed61ed3a3d879dcacd713b7fb7bf2ed381cfeba1c75ec50a010857"
     },
     "src/blackwire/desk/tests/test_preview_fixture.py": {
       "bytes": 6261,
       "sha256": "f528f296a7c4d7755784da5adfe38969cac8b298adcf96f922cd0dd313c0ff6e"
     },
     "src/blackwire/desk/tests/test_ui.py": {
-      "bytes": 67424,
-      "sha256": "61b1020ba155a7f449507f00589d225c579ff7f1657a75994124cafdf5990f52"
+      "bytes": 69425,
+      "sha256": "ded8653f2f9bec38dc8a3344e889d0c3cf3459db1542c3de32f1f8cab91c83bb"
     },
     "src/blackwire/desk/tests/verify_combined_browser.js": {
       "bytes": 8483,
@@ -302,20 +302,20 @@
       "sha256": "ac7f0a2027c4ebe51d40ebb91d4fe4e614035c58bc7a7e87808e2fd8516920a8"
     },
     "src/blackwire/library/native_backend.c": {
-      "bytes": 167722,
-      "sha256": "2a2e44ce3a6c0ea5d1e7fa5b2c6b112da4f9bcfe2f9d554f24473060e0db2544"
+      "bytes": 186198,
+      "sha256": "680380a04fbf47f9b3f14e0362f0efe44a2d9d3a7aac68c5cae7ca5df19c93f2"
     },
     "src/blackwire/library/native_backend.h": {
-      "bytes": 10938,
-      "sha256": "d0b3c4dda1d94f76611b1743e1a8c4307df1aa4814af1f0a648a2f10f7aaf969"
+      "bytes": 11616,
+      "sha256": "8b4b618635cf3b6557e9ab258c1f2a5eb20c344d5078544f8df6af591d382cd1"
     },
     "src/blackwire/library/native_backend_home.h": {
       "bytes": 36909,
       "sha256": "3222f498ca07b81a311cbeb11f546de4146e3d562cfc731708d01ad23ab89c23"
     },
     "src/blackwire/library/native_backend_removal.h": {
-      "bytes": 23261,
-      "sha256": "aa879985e5b736f8c928393efa11744d29774b51e8f80f2503121bbd8239631b"
+      "bytes": 23238,
+      "sha256": "3418e0602e1d5a9faeb8d96931e7ba71d49167605137cb5c32bb93344ec6d38f"
     },
     "src/blackwire/library/native_batch_context.c": {
       "bytes": 20303,
@@ -474,8 +474,8 @@
       "sha256": "f4e1a6de3ae5a9050f5d44ad83bb7dd6d948e25e3043e6b5dd2fe887d5cfee31"
     },
     "src/blackwire/library/native_register.c": {
-      "bytes": 13919,
-      "sha256": "9992777c9f9695eb7f063392b980653e51897f7ebc816ad20123bfc81b991a2b"
+      "bytes": 15201,
+      "sha256": "553d8b3089ae4712a39068ad20c4542cd9f7b9b364f320e6c1be18f378b04e50"
     },
     "src/blackwire/library/native_register.h": {
       "bytes": 1156,
@@ -490,16 +490,16 @@
       "sha256": "21d444375f5eff16b024b69d6106eb6d38d58aaf1ad180ad90ff44acd1fb9090"
     },
     "src/blackwire/library/native_registration_cleanup.c": {
-      "bytes": 64467,
-      "sha256": "6accb0f8c3b4995c1308189a859d98b45e26f04dfba7d6789abe25859192536f"
+      "bytes": 66369,
+      "sha256": "d5c78f5cf85c118029c1b40170dc2258eeaa1c8df05de44fc4b35e60b5f22938"
     },
     "src/blackwire/library/native_registration_cleanup.h": {
-      "bytes": 8502,
-      "sha256": "758d068ce04347c7dddb403721196e2d813da9a0c6080f3f97ade8076f65b915"
+      "bytes": 8884,
+      "sha256": "57e3b95babf2e5349554da664a9f5d444c451f3c9bb9ee65f2d352bc6191f5dc"
     },
     "src/blackwire/library/native_registration_lifecycle.c": {
-      "bytes": 39396,
-      "sha256": "39339d2a0acc7cddf1737744ad0cddc8aa42b7a8b2d562e2707d4e2c1cf46d45"
+      "bytes": 40231,
+      "sha256": "08826cbddfefc678e944a2b0e64a548790056915b5a13d7ff2b6c7e3191a07ca"
     },
     "src/blackwire/library/native_registration_lifecycle.h": {
       "bytes": 4819,
@@ -534,12 +534,12 @@
       "sha256": "7cf978a3b5014a1054eaf7ebefb42a00dc05800d18d29ea8e5ebd2b3af5c715e"
     },
     "src/blackwire/library/native_request.c": {
-      "bytes": 6942,
-      "sha256": "1b0f2b551e53c75dacc0ab7b046906c4ff9c20107cef1f1ee3c84e0a523546ab"
+      "bytes": 14118,
+      "sha256": "3a8ede5a92c2f28ecd3a501d73f88bbd8ac1240be1956df30f41d052ac55fc94"
     },
     "src/blackwire/library/native_request.h": {
-      "bytes": 922,
-      "sha256": "c3cde98b8f689e83723cd32801b6e677953f464e2cc35057cad2ccf7970f73bb"
+      "bytes": 1976,
+      "sha256": "e31e26cb85b50eba2663bd8e7144de6f3f77baa7f4979a528396be92ab2f00ab"
     },
     "src/blackwire/library/native_send.c": {
       "bytes": 40445,
@@ -558,16 +558,16 @@
       "sha256": "c40f27f22c965910307deafd3da50a7e5387040e02505d9bbf3d10806c61e041"
     },
     "src/blackwire/library/native_session_ps5.c": {
-      "bytes": 2179,
-      "sha256": "d1c8c613a1c01daeee276c4a98f2b9c33a10b4bdbcb3a4676f819e18c403825d"
+      "bytes": 2183,
+      "sha256": "acd667b952ae83332cd4e869c09f8efe89244c5cf8fc7c2709ad89adfbde82a6"
     },
     "src/blackwire/library/native_setup.c": {
-      "bytes": 13439,
-      "sha256": "0c4f8958aac108b6c06f5b0b84f77984502add8d0fe9c7a0c345b43e35dde6da"
+      "bytes": 17050,
+      "sha256": "e63b107c13f376e51437b47569b3d8a6be2786161bbfa5a3c2af99c8bb4c5163"
     },
     "src/blackwire/library/native_setup.h": {
-      "bytes": 2092,
-      "sha256": "a139c79e4e8793860c133da3410f8f641ad82d896456f2eb1c212c8af357369c"
+      "bytes": 2621,
+      "sha256": "6999bae6120f7f15a329fddeeb4c4b2e0ea5a2dac1b3f4d4ac9b6951120a4b10"
     },
     "src/blackwire/library/native_startup_hint.c": {
       "bytes": 3956,
@@ -618,8 +618,8 @@
       "sha256": "8a00abc182be715d47d6786e098c23d49a555a41f534300477c6693dce5dd0a8"
     },
     "src/blackwire/library/preload_bundle.c": {
-      "bytes": 70921,
-      "sha256": "e395b75e6e13800f3e2f0d8ff35f40d1edb4c4e7dd4fbd16cd92a99a084ca12b"
+      "bytes": 74825,
+      "sha256": "3bccc3e8f912412e8608a3b69ef9a67325f50d103fdf2e6f3d165ef4d0474117"
     },
     "src/blackwire/library/preload_bundle.h": {
       "bytes": 11229,
@@ -706,12 +706,12 @@
       "sha256": "3dc720d1a77e80b81d57b474139aff60a5d0c23e3adf87a3b420e2fe89d03dfe"
     },
     "src/blackwire/library/register_job.c": {
-      "bytes": 8713,
-      "sha256": "f1e9bd8716d84418b9171ac47e7b8f08f7905b866de3070789d61edcc0f566f3"
+      "bytes": 9297,
+      "sha256": "240346e80ae39c3d12515a705cd581dda1906f2d9fd6175482f8d1efc1628fd7"
     },
     "src/blackwire/library/register_job.h": {
-      "bytes": 1877,
-      "sha256": "e781a7f7740576a6102ab2c15dc70dc29e9191e6c4d403da934dbf578c3a1f7d"
+      "bytes": 2067,
+      "sha256": "fb947a23b7aea41bc18ca76d8a1c91f2bf957b0c127db344ab8760e292f3624c"
     },
     "src/blackwire/library/registration_db.c": {
       "bytes": 12598,
@@ -746,12 +746,12 @@
       "sha256": "6dd351eb2c5c29bf8b6df143f5f093a8aef8bc55ae69b892863e767f106798af"
     },
     "src/blackwire/library/source_catalog.c": {
-      "bytes": 24913,
-      "sha256": "17ea841d60807ef8a8c54ddb61156a7feea174c42a169e4671fcd54b48d3187f"
+      "bytes": 27120,
+      "sha256": "69e638751a4d251bc542735a749a826ffe0dd6480b717f4b9b77eb510a307ec3"
     },
     "src/blackwire/library/source_catalog.h": {
-      "bytes": 4441,
-      "sha256": "6236bafa672534c45b1e6b66e9256716159add56527e25d504b91ae9005d340b"
+      "bytes": 4992,
+      "sha256": "7188e4c1927bdcb5d7e6c3fab6ab59a4b236a94cb4c69db539475c409b604ea8"
     },
     "src/blackwire/library/source_companions.c": {
       "bytes": 21446,
@@ -858,8 +858,8 @@
       "sha256": "c65535271cc1e8cb0905d493edbdc03d4bb461048c59303cdc5fbe3fd73b874b"
     },
     "src/blackwire/library/startup_runtime_idle.c": {
-      "bytes": 17072,
-      "sha256": "96b787a41ea751af5630a1813a3473c706db817dfa55f14f68ba330bdec21408"
+      "bytes": 16838,
+      "sha256": "25a5eb5394d061faeef551a346bcb53200d69c1dfc0fc2bc7c28524df24a31dd"
     },
     "src/blackwire/library/startup_runtime_idle.h": {
       "bytes": 1578,
@@ -910,8 +910,8 @@
       "sha256": "b58a998a4f1a5f69ce83f9048d00a4110d6cc510595afdfd2210c2f111016e7c"
     },
     "src/blackwire/reader/preload/runtime.cpp": {
-      "bytes": 25175,
-      "sha256": "338c423e80cb28ad1c7569bf1d59311a3ea818c168e98ff878faa61dace8d93c"
+      "bytes": 24874,
+      "sha256": "74f57df48fb13e0e64fde38e99d7c4a5f2f2f9cc26cdc61a197a798176ac0d2e"
     },
     "src/blackwire/reader/preload/runtime.h": {
       "bytes": 1563,
@@ -994,12 +994,12 @@
       "sha256": "2823060468f48440c6198fc8ad79b39aa88bb688eb997e80022fbfbc3b117b30"
     },
     "src/blackwire/streamreader/diagnostics/game_stop_identity.c": {
-      "bytes": 1737,
-      "sha256": "8b368cb2f026d778011a5021a55c693b4cc69d17a2f7eb0f720a343f823f864c"
+      "bytes": 1741,
+      "sha256": "114fbc68e2d901a82016eb0c8bc29c553c0c216b4feabe4716427c159cb943a7"
     },
     "src/blackwire/streamreader/diagnostics/game_stop_identity.h": {
-      "bytes": 836,
-      "sha256": "5b09686c471f7abe0c07e6774944431817330190044b091d799239381a86edb5"
+      "bytes": 1792,
+      "sha256": "98ff28cd20265ef7f536bb300c060b02592bb4073df0954f3a88e69dad7d7d4e"
     },
     "src/blackwire/streamreader/exfat_internal.h": {
       "bytes": 18035,
@@ -1126,12 +1126,12 @@
       "sha256": "1716d51e60621334f58a2e384f36db86cb6f66f9f72b0f7bfb4c34d632f79a8f"
     },
     "src/blackwire/streamreader/share_config.c": {
-      "bytes": 5717,
-      "sha256": "c458ab1ff548591bc7ac06b3e775fa53c35fc93638032b924203bc946abbc8de"
+      "bytes": 13572,
+      "sha256": "91dfb419b2b8bc2d8c69c722de7f556c2b47463bfab4b7cf534fc17b60be3734"
     },
     "src/blackwire/streamreader/share_config.h": {
-      "bytes": 821,
-      "sha256": "91a5e7b9ad66ba2066fc95c459b5dcdf539d55b445324cd5b7a9b5144b1b1b89"
+      "bytes": 3390,
+      "sha256": "aa498e3f9f2e8aa40e7e619b0cadca9aa78ae9d9801d78e63f3cd9223ad6ca90"
     },
     "src/blackwire/streamreader/smb_diagnostics.h": {
       "bytes": 3253,
@@ -1212,8 +1212,8 @@
   },
   "ui": {
     "desk/index.html": {
-      "bytes": 153906,
-      "sha256": "91e4a0bfdcbe46e88326bee74571f0883e45525666b7e70010ce2a1935aa7fd0"
+      "bytes": 178162,
+      "sha256": "7870f37227b4e3af7db8376ddf0ddabb5a4b248e2d68037fe941c1203be702f7"
     },
     "desk/tests/browser_handoff_harness.js": {
       "bytes": 12691,
@@ -1248,16 +1248,16 @@
       "sha256": "097f277ef2d46abd572ed2457ca8729fb203543ed9b9f83b4edb70dd1a97b25c"
     },
     "desk/tests/setup_dom_harness.js": {
-      "bytes": 20056,
-      "sha256": "d16eaae20431b7fb8dc8b329173b1e7aed51ecaadc2b747b0549f1450f85cc8a"
+      "bytes": 23981,
+      "sha256": "270ad55c3eed61ed3a3d879dcacd713b7fb7bf2ed381cfeba1c75ec50a010857"
     },
     "desk/tests/test_preview_fixture.py": {
       "bytes": 6261,
       "sha256": "f528f296a7c4d7755784da5adfe38969cac8b298adcf96f922cd0dd313c0ff6e"
     },
     "desk/tests/test_ui.py": {
-      "bytes": 67424,
-      "sha256": "61b1020ba155a7f449507f00589d225c579ff7f1657a75994124cafdf5990f52"
+      "bytes": 69425,
+      "sha256": "ded8653f2f9bec38dc8a3344e889d0c3cf3459db1542c3de32f1f8cab91c83bb"
     },
     "desk/tests/verify_combined_browser.js": {
       "bytes": 8483,
@@ -1326,16 +1326,16 @@
   "nativeFrontendIncluded": false,
   "buildSource": {
     "tools/build.py": {
-      "bytes": 6468,
-      "sha256": "5f0eeab6c78a038fe96b16c7297df3c29d3230a81aa8da97837da2684294602e"
+      "bytes": 6794,
+      "sha256": "e081b2c439f25a1cb8aed84973fac0afe6b7d433d13dd271f5d1da0354aa38ba"
     },
     "tools/build/app-recipe.json": {
       "bytes": 65850,
       "sha256": "18c6bab82ca3bfe1bbe28ed2998cbe8a4fc2c8462697974170afbea8d58e6d29"
     },
     "tools/build/app.py": {
-      "bytes": 17875,
-      "sha256": "5d570f886dd5b2e9cc3ac1ed291eddb12422df93b384cd219b63fbd859a8b837"
+      "bytes": 18068,
+      "sha256": "645dd172f815c5a8a8ddee9bf2823e6e4de436c41e393b7f4f5fa251b06d1661"
     },
     "tools/build/common.py": {
       "bytes": 4240,
@@ -1354,8 +1354,8 @@
       "sha256": "4c9ee4a7eb3e46a2621fa27d389b6c06f8f3bbc8fe5ef8c9e561dafda472d96a"
     },
     "tools/build/reader.py": {
-      "bytes": 24647,
-      "sha256": "382b66b8a003e29292290f3eb77e34bee7936b641e69887b27ae5b16108828ae"
+      "bytes": 24724,
+      "sha256": "973de469f62371df576639145bbc94fc1c4d964ec659881fe692295e82b5c94f"
     },
     "tools/build/reader_patch.py": {
       "bytes": 12211,
@@ -1424,8 +1424,8 @@
       "sha256": "d083bb1d7bbf9fcbf4202a7f52b01ceec876eeebc42f3042c84591d1a5867e67"
     },
     "tests/compressed/check_catalog_admission.py": {
-      "bytes": 15501,
-      "sha256": "8233ced097dd937e4d19b2c960e800556d1ebee07177c725628551282e18dd6c"
+      "bytes": 15531,
+      "sha256": "1bbd8e783293aa33301b9a7be1c277ee075918c262fdf3605239d04cc5ea0ec7"
     },
     "tests/compressed/check_catalog_covers.py": {
       "bytes": 3532,
@@ -1584,8 +1584,8 @@
       "sha256": "5eca33e0b00025582653f185e1639ca3430495217d955cb9f2df5b6f437600b2"
     },
     "tests/dashboard/lifecycle/check_preload_bundle_upgrade.py": {
-      "bytes": 12372,
-      "sha256": "9592a5d49b513cd81dc6bedff1ec80f1572099307492bfd5babaa2e92706d1e5"
+      "bytes": 12386,
+      "sha256": "9945381af7eafefe0d93e6a50fe982ffb18547353f5d7d1ab08bca122345421a"
     },
     "tests/dashboard/lifecycle/check_preload_bundle_upgrade_backend.py": {
       "bytes": 8032,
@@ -1820,16 +1820,16 @@
       "sha256": "60c207e7dd04e548ef9ea2fcb383e60e89b29a2c4ac9f14fcce10b59f2c8f191"
     },
     "tests/dashboard/lifecycle/test_owner_refusal_service.c": {
-      "bytes": 19763,
-      "sha256": "aad43399b925bb804a253d2b82d75d984f9daa908793c12dc40d0e0a20075008"
+      "bytes": 19811,
+      "sha256": "0338e0ea2bbc3ad6ac7bc832e39b8bab1167b108f7e29ff6bbe77a9fcf48b961"
     },
     "tests/dashboard/lifecycle/test_play_preparation_failure.c": {
       "bytes": 23727,
       "sha256": "b214f0b140cbd1dc8e687617d92be423e7929a13abfbc480def57d735659d5b2"
     },
     "tests/dashboard/lifecycle/test_preload_bundle.c": {
-      "bytes": 15329,
-      "sha256": "0863914405322dd96840e93d2e0dfae46fe92348c15fa2be494f1c0c8e26b2b5"
+      "bytes": 15820,
+      "sha256": "1bd7d469ae6fc342b0bcc2e1764aa37a180f1ca55fd0ca31f4d319153a947eab"
     },
     "tests/dashboard/lifecycle/test_preload_bundle_upgrade.c": {
       "bytes": 19574,
@@ -1912,8 +1912,8 @@
       "sha256": "3afbc1356ad7295d8a99ceae7b433834b20b39c5e1e0455daf08d6374bd8d4aa"
     },
     "tests/dashboard/lifecycle/test_registration_initial_absence.c": {
-      "bytes": 21303,
-      "sha256": "37b981c5781d93276e4255a95e8c8d5923cd8b034519b2e1e5890d9896201b8e"
+      "bytes": 21308,
+      "sha256": "5abb0ab5baaddc9fa3ea0f471a0f04ddcfb911bc4bcdb828d0b67f41c179017a"
     },
     "tests/dashboard/lifecycle/test_registration_lifecycle.c": {
       "bytes": 22775,
@@ -1972,8 +1972,8 @@
       "sha256": "ead5c7612b0d34b98e5ef9f2511182045db0b07c85d79b4c5d2dd790579f0d3f"
     },
     "tests/dashboard/lifecycle/test_uninstall_release_worker.c": {
-      "bytes": 27322,
-      "sha256": "2cf98d2e777987c402a392cea1191f44f656e0f07bf65bcea6bb349a13b8cc6e"
+      "bytes": 27465,
+      "sha256": "c5a71745c4dc717d72b3558be6b49ed3681549ea5f188116e5d21ca631cac3aa"
     },
     "tests/dashboard/service/check_preparation_admission.py": {
       "bytes": 13544,
@@ -1996,8 +1996,8 @@
       "sha256": "09e32d154ce2e100345fb3ad6a0e292fa16ff6d0b08861011c34d245d5e564a3"
     },
     "tests/diagnostics/check_settings_check_failure.py": {
-      "bytes": 5902,
-      "sha256": "8773fd569b34943a10f415fb80a38c4da07ce45c71da4f29e5b302c634d0c471"
+      "bytes": 6201,
+      "sha256": "5c5468ae2621ea6a952ab6c53e36eff9b59934f8737982d7ed1e71647e652297"
     },
     "tests/diagnostics/check_settings_startup.py": {
       "bytes": 2037,
@@ -2008,8 +2008,8 @@
       "sha256": "25977e798a72795f2b92f8c82e0e6ee0366044a929b3e8970ec793e643fe5599"
     },
     "tests/diagnostics/registration_wait_test.c": {
-      "bytes": 4133,
-      "sha256": "e1a0ff644d7e0f43e8fe8100a36ad444b6f5c3e8e33f630f8b3b002ecd4d576b"
+      "bytes": 4694,
+      "sha256": "1e1bf016a49ffd7f31df067f7ebba9dfbaa34e61b295162af9bba86294135453"
     },
     "tests/diagnostics/test_catalog_image_failure.c": {
       "bytes": 6616,
@@ -2032,8 +2032,8 @@
       "sha256": "2563c58a28be46a6f108aeaa49e41ff2bd963de7b33f9cfeb83db38b5d3af9fd"
     },
     "tests/diagnostics/test_settings_check_failure.c": {
-      "bytes": 14599,
-      "sha256": "6682384779acedcef9301f7873944a2daa5089f0ba1f3db0f99cb865e627e946"
+      "bytes": 16705,
+      "sha256": "b24f309aa12b47095ae36a6dd35af370b2b565c6d48c3b25edd2963726856549"
     },
     "tests/diagnostics/test_settings_check_failure.js": {
       "bytes": 4826,
@@ -2160,8 +2160,8 @@
       "sha256": "a3f9c4b9b4931f1d5bce1db4da3c8cdd168d4743ed26d6d733ba3ebc4048d860"
     },
     "tests/reader/home_runtime_test.cpp": {
-      "bytes": 12703,
-      "sha256": "7d51536326874616df18d734fdbc37e223b7ede4c654baabf946a5a073396389"
+      "bytes": 12801,
+      "sha256": "c8ea837f0b11707552ab9f917f67f4bef6f9efa0f8b3cd1b8cc31ff9a7bd7da0"
     },
     "tests/reader/input_diagnostic_test.cpp": {
       "bytes": 7606,

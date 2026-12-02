@@ -16,6 +16,7 @@ def main():
     parser.add_argument('--host-tests',action='store_true')
     parser.add_argument('--sdk',default='/opt/ps5-payload-sdk')
     parser.add_argument('--name')
+    parser.add_argument('--build-id',help='Resident build label reported by /health; defaults to the pinned release label')
     parser.add_argument('--jobs',type=int,default=2)
     parser.add_argument('--allow-source-changes',action='store_true')
     parser.add_argument('--diagnostic',action='store_true',help='Private test build: enable launch timing and verbose setup diagnostics; excluded from ordinary release builds')
@@ -25,6 +26,9 @@ def main():
     if args.startup_trace_stdout and args.startup_trace_file:raise ValueError('Select one private startup trace transport')
     if (args.startup_trace_stdout or args.startup_trace_file) and not args.diagnostic:raise ValueError('Startup tracing requires explicit --diagnostic')
     if not 1<=args.jobs<=16:raise ValueError('Use 1 through 16 build jobs')
+    if args.build_id is not None:
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,63}',args.build_id):raise ValueError('Use a simple build label')
+        app.RESIDENT_BUILD_ID=args.build_id
     checked=verify_inputs(ROOT,args.allow_source_changes)
     source_manifest=json.loads((ROOT/'metadata/source-manifest.json').read_text())
     build_manifest=dict(source_manifest.get('buildSource',{}),**source_manifest.get('testSource',{}))

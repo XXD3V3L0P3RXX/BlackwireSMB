@@ -2,6 +2,19 @@
 
 Changes are grouped by published preview. A build pass, initial menu and controllable gameplay are recorded separately in [testing](docs/TESTING.md).
 
+## Unreleased — firmware 11.60 support, folder picker and several shares
+
+- Accept the firmware releases that exist (10.60–13.60, matched on major.minor) for the idle and game-stop checks instead of the single 13.00 build. The per-record process checks are unchanged, so a console with a different process-record layout is still refused.
+- Remove the reader's own-process `_exit` after a failed PS5-icon startup. A title may not issue `SYS_exit` itself; the kernel answered with SIGSYS (CE-108255-1). The reader now shows its notification and fails `module_start`.
+- Replace an earlier reader image in an owned game copy when it is recognisably this project's reader (fake-signed SELF or SCE PRX that carries the reader's private input path), through the existing journaled upgrade. Images that only an FTP readback has seen never match a pin, because the console FTP server returns the decrypted ELF.
+- Complete a game copy's private `fakelib2` that an interrupted install left short: only absent members are created after every present member verifies; a damaged member is reported and nothing is added beside it.
+- Register a title again when Blackwire's own committed registration has disappeared from the PS5 entirely (app directory and title row absent twice). The verified absence is recorded on the old owner first; nothing is uninstalled or removed.
+- Stop waiting for ShadowMount as soon as its own log reports the per-title retry limit, with a message that tells the user to restart ShadowMount or the PS5. Report progress every 5 s while waiting.
+- Choose games folders inside a share with a folder picker, keep up to eight connections with up to four folders each, and close the sheet after a successful import.
+- `tools/build.py --build-id` labels a local build in `/health`.
+
+Hardware: a PS5 on firmware 11.60 (`0x11600005`) prepared Split Fiction, finished setup and started it with Play from the Blackwire page. Starting from the PS5 icon still runs out of its 20 s window while the game is in the foreground, and streamed loading is slow from a hard-drive pool; neither is solved here.
+
 ## v0.3.0-beta.3 — automatic Media setup and preparation repairs
 
 - Publish the exact manually loaded normal **Blackwire.elf**, build ID `blackwire-v0.3.0-beta.3`; use the same filename for the direct download and single Payload Manager entry.

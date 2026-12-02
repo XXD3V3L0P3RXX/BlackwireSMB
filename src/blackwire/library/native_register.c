@@ -101,6 +101,22 @@ static enum bw_registration_state state(void *opaque){struct context *c=opaque;c
 static int post(void *opaque,enum bw_sm_operation kind,const char *root,struct bw_sm_reply *reply){struct context *c=opaque;struct bw_sm_connection connection={c->request->port,current,c};return bw_sm_post(&connection,kind,root,reply);}
 static double now(void *opaque){(void)opaque;struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return -1;return (double)t.tv_sec+(double)t.tv_nsec/1e9;}
 static void pause_ms(void *opaque,unsigned ms){(void)opaque;struct timespec t={(time_t)(ms/1000),(long)(ms%1000)*1000000};nanosleep(&t,NULL);}
+/* Read-only look at ShadowMount's own log: the newest line naming this title
+ * decides. "[SKIP] mount/register retry limit reached (2/2): Name (TITLE)" and
+ * "[RETRY] limit reached" mean SMP will not try this title again until it is
+ * restarted, so waiting out the full registration budget cannot help. */
+static int abandoned(void *opaque){
+    struct context *c=opaque;const char *title=c->request->selected->title;char needle[16],buffer[32769];
+    int n=snprintf(needle,sizeof needle,"(%s)",title);if(n<0||(size_t)n>=sizeof needle)return 0;
+    int fd=open("/data/shadowmount/debug.log",O_RDONLY|O_NOFOLLOW);if(fd<0)return 0;
+    struct stat st;off_t at=0;if(!fstat(fd,&st)&&st.st_size>32768)at=st.st_size-32768;
+    ssize_t got=pread(fd,buffer,sizeof buffer-1,at);close(fd);if(got<=0)return 0;buffer[got]=0;
+    for(ssize_t i=0;i<got;i++)if(!buffer[i])buffer[i]=' ';
+    const char *last=NULL;for(const char *p=strstr(buffer,needle);p;p=strstr(p+1,needle))last=p;
+    if(!last)return 0;const char *line=last;while(line>buffer&&line[-1]!='\n')line--;
+    size_t span=(size_t)(last-line);char head[512];if(span>=sizeof head)span=sizeof head-1;memcpy(head,line,span);head[span]=0;
+    return strstr(head,"retry limit reached")||strstr(head,"limit reached (")?1:0;
+}
 static void progress(void *opaque,const char *message){struct context *c=opaque;if(c->request->observe){struct bw_reader_event event={.phase="preflight",.message=message};c->request->observe(c->request->observer,&event);}}
 int bw_native_register(const struct bw_native_register_request *r,struct bw_register_result *out){
     if(!out)return -1;memset(out,0,sizeof *out);out->message="The selected preparation is invalid or changed.";
@@ -157,6 +173,6 @@ int bw_native_register(const struct bw_native_register_request *r,struct bw_regi
         bw_native_derived_snapshot_destroy(&snapshot);if(bad)return -1;
     }else if(BW_LT_CALL(BW_LT_LOCAL_REGISTER,bw_native_send_verify(r->data_root,r->identity,current,&c,&fresh)))return -1;
     if(fresh.state!=BW_PREPARED_VALID||(!r->startup&&!fresh.bytes_verified)||memcmp(fresh.record_sha256,c.expected,32)||current(&c))return -1;
-    const struct bw_register_ops ops={&c,current,state,post,now,pause_ms,progress};int result=BW_LT_CALL(BW_LT_REGISTER_JOB,bw_register_job(c.root,&ops,out));
+    const struct bw_register_ops ops={&c,current,state,post,now,pause_ms,progress,abandoned};int result=BW_LT_CALL(BW_LT_REGISTER_JOB,bw_register_job(c.root,&ops,out));
     if(!result&&current(&c)){out->registered=0;out->message="The selected preparation changed after registration; launch was stopped.";return -1;}return result;
 }

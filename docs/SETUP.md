@@ -12,7 +12,7 @@ The current published build is **v0.3.0-beta.3**, delivered as the same **Blackw
 4. Open the parent folder's **Properties → Sharing → Advanced Sharing**, enable sharing, and choose a share name such as `PS5Games`. Enter that share name in Blackwire, rather than the Windows drive path.
 5. Give the chosen account **Read** in share permissions. In the **Security** tab, give it **Read**, **List folder contents**, and **Read & execute**. Both the share and filesystem permissions apply; Blackwire does not need PC write access.
 6. Run `ipconfig` on the PC and find the Ethernet adapter's IPv4 address. Enter that PC address, the share name, username and account password in Blackwire Settings. The browser URL uses the PS5 address; the PC address field uses the PC address.
-7. Choose **Save and check connection**. **Refresh connection status** observes that check without saving again. The displayed connection result records the last check; it is not a continuous reachability guarantee. Settings are kept in `/data/blackwire/share.conf`. Save and Check completes library discovery before writing them; a failed image scan can prevent a save. Preserve the file and collect the exact message rather than deleting settings. In beta.2, if a resident replacement interrupts the browser's pending check, use **Reload settings status** and review the draft before explicitly saving again.
+7. Choose **Save shares**. **Refresh connection status** observes that check without saving again. The displayed connection result records the last check; it is not a continuous reachability guarantee. Settings are kept in `/data/blackwire/share.conf`. Save and Check completes library discovery before writing them; a failed image scan can prevent a save. Preserve the file and collect the exact message rather than deleting settings. In beta.2, if a resident replacement interrupts the browser's pending check, use **Reload settings status** and review the draft before explicitly saving again.
 
 There is no Blackwire Python, Node or background service to install on the PC. Fresh configuration fields are blank. Saved nonsecret values can be displayed later, with a fixed `********` marker for a saved password. Password bytes are not returned to the browser.
 
@@ -33,9 +33,41 @@ Share both parent folders on the same PC and give the same account read access t
 | Shared folder name | `PS5Games` | `D:\PS5Games` |
 | Second shared folder | `Compressed` | `D:\Compressed` |
 
-Enter share names, not drive paths. Save and check connection reads both shares before saving; a failed check keeps the previous configuration. Leave the second field blank to use one share. Existing single-share settings still work. Separate servers or separate credentials per share are not supported.
+Enter share names, not drive paths. **Connect** proves one address, share and sign-in before anything is written; the folder picker opens as soon as the share answers. **Save shares** then reads every configured share before storing them, and a failed check keeps the previous configuration. Each share keeps its own address, account and folder selection, so shares on different PCs can be added side by side (up to eight). Existing single-share and two-share settings are migrated on load.
 
 Each copy retains its own share, path and preparation identity. Equal titles in different shares remain separate sources. A sibling folder outside the configured shares is not automatically reachable. Moving an existing source changes its identity; refresh the library and follow the selected copy's preparation status.
+
+## Choosing folders inside a share
+
+Each share can be narrowed to one or more folders instead of being scanned from its root. Use **Choose folders** under a shared folder name: the resident lists that share's subfolders (read-only, with the saved account) and you tick up to four. Ticked folders are stored as repeatable `root=`/`root2=` lines in `share.conf`; an empty selection keeps the historical whole-share scan.
+
+- Only the selected folders and their subfolders (up to the same three-level depth) are scanned, so a share that holds unrelated data costs less time and shows fewer entries.
+- A folder that is itself a game folder is admitted directly; a selected folder that overlaps another selection is refused instead of producing duplicate sources.
+- The selection is part of the saved connection settings: **Save shares** re-reads the chosen folders before storing them, and a failed check keeps the previous configuration.
+- Sources stay share-relative, so the same game reached through a selected folder keeps a distinct identity from a copy elsewhere.
+- Browsing uses the address, share and sign-in details currently typed in Settings, so folders can be chosen before a share has ever passed a full library scan. Nothing is written until **Save shares**.
+- One connection is one shared folder. The Settings sheet lists every configured share with the outcome of the last check, and **Remove** takes one out of the list before the next save.
+
+## Several PC shares
+
+Each entry in `/data/blackwire/share.conf` is one connection:
+
+```
+conn=1
+server=192.168.1.142
+share=Masterpool
+user=Kefkism
+password=***
+root=ROMS/PS5/Games
+
+conn=2
+server=192.168.1.142
+share=PS5Compressed
+user=Kefkism
+password=***
+```
+
+A file without any `conn=` line is read as a single legacy connection, and a legacy `share2`/`root2` pair is migrated into its own second connection. Every connection is validated before the file is replaced, so an unreachable second PC never saves behind a working first one. Games from all connections share one library; the source binding still records which share a title came from, and an identical relative path in two shares is refused rather than merged.
 
 ## Load the console resident
 

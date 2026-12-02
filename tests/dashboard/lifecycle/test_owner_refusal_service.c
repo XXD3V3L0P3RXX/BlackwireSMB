@@ -120,7 +120,7 @@ void bw_test_send_owner_admission(const struct bw_game_uninstall_request *origin
     strcpy(p->server,context.config.server);strcpy(p->share,context.config.share);strcpy(p->setup_token,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     p->jobs=bw_native_jobs_create();p->library.catalog.items=calloc(1,sizeof *p->library.catalog.items);p->library.prepared=calloc(1,sizeof *p->library.prepared);
     RCHECK(p->jobs&&p->library.catalog.items&&p->library.prepared);p->library.catalog.count=p->library.catalog.capacity=1;
-    struct bw_catalog_item *item=p->library.catalog.items;strcpy(item->source,"Fixture Alternative");strcpy(item->name,"PC fixture");strcpy(item->title,"PC fixture");strcpy(item->title_id,selected.title);item->state=BW_CATALOG_FOLDER;
+    struct bw_catalog_item *item=p->library.catalog.items;strcpy(item->source,"Fixture Alternative");strcpy(item->name,"PC fixture");strcpy(item->title,"PC fixture");strcpy(item->title_id,selected.title);item->state=BW_CATALOG_FOLDER;strcpy(item->source_share,context.config.share);
     RCHECK(!bw_source_catalog_binding(&context.selected,&context.config,item)&&strcmp(context.selected.binding.game,selected.game));
     const char *saved_data=backend_data_root;struct bw_nrc_environment saved_environment=registration_environment;backend_data_root=data;registration_environment=environment;
     struct joined_fixture f={.context=&context,.backend=p};strcpy(f.owner_game,selected.game);
